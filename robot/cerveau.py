@@ -53,6 +53,7 @@ class Reseau(nn.Sequential):
 
 reseau = Reseau
 NB_TRAITS = 5
+FIGER = 0.4         # part des exemples d'entraînement montrés sans historique
 MEMOIRE = 0.7       # part des images d'avant dans le choix du point visé : la main ne tremble pas
 BOUGER = 0.03       # en dessous de cet écart, on laisse le curseur tranquille
 CONVAINCRE = 2.0    # une autre cible doit être deux fois plus convaincante pour qu'on y saute
@@ -420,6 +421,10 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             # Parfois sans l'info : il doit savoir s'en passer si elle est cachée ou mal lue.
             v = np.where(hasard.random((LOT, len(noms_infos))) < 0.1, np.nan, lues[idx])
             t = torch.from_numpy(traits(v, maxis)).to(APPAREIL)
+        # L'historique trahit le geste en cours : sans ça, le robot apprend à le prolonger au lieu de
+        # regarder le jeu. On le fige donc souvent, et il doit alors décider sur la dernière image.
+        fige = torch.rand(LOT, device=APPAREIL) < FIGER
+        x[fige] = x[fige, -1:].expand(-1, PILE, -1, -1)
         opt.zero_grad()
         total = perte(net(_varier(x)[0], t), y)
         if cerveau.visee:
