@@ -16,9 +16,11 @@ from . import experts, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
+from .vie import Jauge, coups
 
 TAILLE = 84
 OUPS = 3 * IPS      # F2 efface les 3 dernières secondes
+MAX_VUES = 80       # captures de coups gardées par session
 MAX_MINUTES = 45  # au-delà, la session prendrait trop de mémoire
 
 
@@ -29,6 +31,8 @@ class Etat:
     erreur: bool = False
     main_humaine: bool = False  # le joueur a repris la main avec F9
     oups: float = 0.0           # secondes marquées comme ratées
+    coups: int | None = None    # coups reçus, None si la barre de vie n'est pas réglée
+    vie: float | None = None    # part de la vie maximale
     en_pause: bool = False      # la fenêtre du jeu n'est pas au premier plan
     duree: float = 0.0
     appuis_minute: float = 0.0
@@ -116,7 +120,8 @@ class Moteur:
         c = entrainer(jeu, progres, self._stop.is_set)
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
                      f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %."
-                     + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else ""))
+                     + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else "")
+                     + (f" Coups reçus étudiés : {c.coups}." if c.coups else ""))
 
     def _jouer(self, fenetre, jeu):
         cerveau = Cerveau.charger(jeu)
@@ -146,6 +151,7 @@ class Moteur:
         """
         e, sys_, capteur = self.etat, creer_systeme(), Capteur()
         images, touches, temps, segments, certitudes, humain, rates = [], [], [], [], [], [], []
+        jauge, vies, film, vues = Jauge.charger(sessions.fichier_vie(jeu)), [], deque(maxlen=IPS), []
         avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
         e.main_humaine = decider is None
         recents = deque()
@@ -208,6 +214,9 @@ class Moteur:
 
                 image = capteur.capturer(zone)
                 petite = capteur.reduire(image)
+                if not images and jauge is None:
+                    jauge = experts.jauge_vie(jeu, image.size)
+                valeur = jauge.lire(image) if jauge else None
                 maintenant = time.perf_counter()
                 if decider:
                     voulues, certitude = decider(image, petite, reprise)
@@ -231,6 +240,11 @@ class Moteur:
                     if voulues & CLICS and not self._curseur_dans(sys_, zone):
                         voulues -= CLICS
 
+                if jauge:
+                    vies.append(valeur)
+                    if len(images) % 3 == 0:
+                        film.append((len(images), image.resize((400, max(1, round(400 * image.height / image.width))),
+                                                               Image.Resampling.BILINEAR, reducing_gap=1.5)))
                 images.append(petite)
                 touches.append([n in voulues for n in NOMS])
                 humain.append(e.main_humaine)
@@ -244,6 +258,8 @@ class Moteur:
                 avant = set(voulues)
                 e.touches = avant
                 e.duree = len(images) / IPS
+                if jauge and len(images) % IPS == 0:
+                    self._compter_coups(vies, film, vues)
                 e.appuis_minute = len(recents) * 60 / min(10, max(e.duree, 1))
                 if len(images) % 3 == 1:
                     image.thumbnail((640, 640), Image.Resampling.BILINEAR, reducing_gap=1.5)
@@ -255,16 +271,26 @@ class Moteur:
                     break
         finally:
             relacher()
+            if vies:
+                self._compter_coups(vies, film, vues)
             if len(images) >= IPS * 2:
                 e.message = "Sauvegarde de la session…"
                 e.derniere_session = str(sessions.enregistrer(
                     jeu, "robot" if decider else "humain", np.stack(images),
                     np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
                     np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert,
-                    np.array(rates)))
+                    np.array(rates), np.array(vies, np.float32) if jauge else None, vues))
                 e.message = raison + "Session enregistrée."
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."
+
+    def _compter_coups(self, vies, film, vues):
+        """Met à jour le compteur et garde l'écran d'un tiers de seconde avant chaque nouveau coup."""
+        recus = [i for i, _ in coups(vies)]
+        self.etat.coups, self.etat.vie = len(recus), min(1.0, vies[-1] / max(max(vies), 1e-6))
+        for i in recus:
+            if film and i - 5 >= film[0][0] and len(vues) < MAX_VUES and not any(abs(i - k) < 6 for k, _ in vues):
+                vues.append((i, min(film, key=lambda f: abs(f[0] - (i - 5)))[1]))
 
     @staticmethod
     def _curseur_dans(sys_, zone):

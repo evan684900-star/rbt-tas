@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 
 from .touches import TOUCHES
+from .vie import Jauge
 
 DOSSIER = Path(__file__).resolve().parent.parent / "experts"
 
@@ -24,14 +25,31 @@ def trouver(jeu):
     return next((f for f in sorted(DOSSIER.glob("*.py")) if (_nom(f) or "\0").lower() in jeu.lower()), None)
 
 
+def _module(f):
+    spec = importlib.util.spec_from_file_location(f"expert_{f.stem}", f)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def jauge_vie(jeu, taille):
+    """Barre de vie déjà connue pour ce jeu et cette taille (l, h) de fenêtre, ou None."""
+    f = trouver(jeu)
+    lire = getattr(_module(f), "jauge_vie", None) if f else None
+    return Jauge(*lire(*taille)) if lire else None
+
+
+def connait_la_vie(jeu):
+    f = trouver(jeu)
+    return bool(f) and "def jauge_vie(" in f.read_text(encoding="utf8")
+
+
 def charger(jeu):
     """Renvoie la fonction decider(image) du jeu."""
     f = trouver(jeu)
     if f is None:
         raise FileNotFoundError(f"Aucun bot expert pour « {jeu} »")
-    spec = importlib.util.spec_from_file_location(f"expert_{f.stem}", f)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _module(f)
 
     def decider(image):
         voulues = set(module.decider(image))

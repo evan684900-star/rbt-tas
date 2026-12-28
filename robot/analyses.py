@@ -74,6 +74,20 @@ def analyser(images, touches, temps, segments, noms, certitude, ips):
     }
 
 
+def decrire_coups(coups, touches, segments, noms, ips, humain):
+    """Pour chaque coup reçu : quand, combien de vie perdue, et ce que faisait le joueur."""
+    r = []
+    for i, perte in coups:
+        k = max(0, i - ips)
+        while segments[k] != segments[i]:
+            k += 1
+        tenue = touches[k: i + 1].mean(axis=0)
+        r.append({"image": int(i), "temps": round(i / ips, 1), "perte": round(perte * 100, 1),
+                  "touches": [noms[j] for j in np.argsort(-tenue, kind="stable") if tenue[j] >= 0.3],
+                  "humain": bool(humain[i])})
+    return r
+
+
 def profil(sessions):
     """Temps de maintien moyen (%) de chaque touche, pondéré par la durée des sessions."""
     total = sum(s["images"] for s in sessions)
@@ -101,6 +115,32 @@ def nombre(v, decimales=0):
     return f"{v:.{decimales}f}".replace(".", ",")
 
 
+def coups_minute(sessions):
+    """Coups reçus par minute, sur les sessions où la vie était surveillée. None sinon."""
+    s = [x for x in sessions if x["coups"] is not None]
+    return sum(len(x["coups"]) for x in s) * 60 / max(sum(x["duree"] for x in s), 1) if s else None
+
+
+def _remarques_coups(s, autres):
+    if s["coups"] is None:
+        return []
+    n = len(s["coups"])
+    if not n:
+        return ["Aucun coup reçu. Intouchable !"]
+    r = [f"{n} coup{'s' * (n > 1)} reçu{'s' * (n > 1)}, soit {nombre(coups_minute([s]), 1)} par minute."]
+    lui = coups_minute(autres)
+    if lui is not None:
+        r[0] = r[0][:-1] + (f", contre {nombre(lui, 1)} pour {'toi' if s['auteur'] == 'robot' else 'le robot'}.")
+    memes = {}
+    for c in s["coups"]:
+        cle = " + ".join(etiquette(t) for t in c["touches"][:2]) or "rien du tout"
+        memes[cle] = memes.get(cle, 0) + 1
+    cle = max(memes, key=memes.get)
+    if memes[cle] >= 3:
+        r.append(f"Le piège habituel : {memes[cle]} coups pris en tenant {cle}.")
+    return r
+
+
 def remarques(s, autres):
     """Quelques phrases tirées des chiffres. `autres` : sessions de l'autre joueur (humain/robot)."""
     r = []
@@ -109,6 +149,7 @@ def remarques(s, autres):
     if robot and s["images_humaines"]:
         r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
                  "il en tiendra compte au prochain entraînement.")
+    r += _remarques_coups(s, autres)
     if s["images_ratees"]:
         r.append(f"Ratés signalés avec F2 : {format_duree(s['images_ratees'] / s['ips'])}, il ne les copiera pas.")
     if not s["touches"]:

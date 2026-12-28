@@ -32,6 +32,13 @@ def compter(masque, h, l):
     return s[y1][:, x1] - s[y0][:, x1] - s[y1][:, x0] + s[y0][:, x0]
 
 
+def jauge_vie(l, h):
+    """Place et couleur du ruban de vie, pour que l'appli compte les coups toute seule."""
+    texte = echelles(h, l)[1]
+    zone = 5.45 * texte / l, 1.1 * texte / h, 17.2 * texte / l, 2.45 * texte / h
+    return zone, 156.0, 236.0
+
+
 def trouver_eon(a, pres_de=None, jauges=(95, 320)):
     """(x, y) d'Eon, ou None. Il réunit rouge vif, or et bleu-gris sur une petite surface.
 

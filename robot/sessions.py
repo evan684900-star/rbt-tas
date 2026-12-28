@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from . import analyses
+from .vie import avant_un_coup, coups
 
 RACINE = Path(__file__).resolve().parent.parent / "parties"
 _RESERVES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
@@ -32,6 +33,10 @@ def dossier_jeu(jeu):
     return RACINE / nettoyer_nom(jeu)
 
 
+def fichier_vie(jeu):
+    return dossier_jeu(jeu) / "vie.json"
+
+
 def lister_jeux():
     if not RACINE.exists():
         return []
@@ -39,8 +44,11 @@ def lister_jeux():
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None, expert=False, rates=None):
-    """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier."""
+                humain=None, expert=False, rates=None, vie=None, vues=()):
+    """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier.
+
+    vie : part de vie à chaque image. vues : [(indice, capture)] prises juste avant les coups.
+    """
     if humain is None:
         humain = np.full(len(images), auteur == "humain")
     if rates is None:
@@ -51,9 +59,22 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
     tmp = base / (final.name + ".tmp")
     tmp.mkdir(parents=True)
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
-                        segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates)
+                        segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates,
+                        **({} if vie is None else {"vie": vie}))
     a = analyses.analyser(images, touches, temps, segments, noms, certitude, ips)
-    a.update(auteur=auteur, expert=expert, images_humaines=int((humain & ~rates).sum()), images_ratees=int(rates.sum()), date=quand.isoformat(timespec="seconds"))
+    bons = humain & ~rates
+    a["coups"] = None
+    if vie is not None:
+        a["coups"] = analyses.decrire_coups(coups(vie), touches, segments, noms, ips, humain)
+        bons &= ~avant_un_coup(len(images), [c["image"] for c in a["coups"]], segments)
+        for k, c in enumerate(a["coups"]):
+            i, capture = min(vues, key=lambda v: abs(v[0] - c["image"]), default=(None, None))
+            c["capture"] = None
+            if capture is not None and abs(i - c["image"]) <= ips:
+                c["capture"] = f"coup_{k + 1}.jpg"
+                capture.save(tmp / c["capture"], quality=80)
+    a.update(auteur=auteur, expert=expert, images_humaines=int(bons.sum()), images_ratees=int(rates.sum()),
+             date=quand.isoformat(timespec="seconds"))
     (tmp / "analyse.json").write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     if ecran is not None:
         ecran.save(tmp / "ecran.jpg", quality=80)
@@ -74,6 +95,7 @@ def lister(jeu):
         # Sessions enregistrées par une version plus ancienne de l'appli
         a.setdefault("expert", False)
         a.setdefault("images_ratees", 0)
+        a.setdefault("coups", None)
         a["dossier"] = str(f.parent)
         resultat.append(a)
     return resultat
@@ -83,6 +105,13 @@ def charger_donnees(dossier):
     with np.load(Path(dossier) / "donnees.npz") as z:
         d = {k: z[k] for k in z.files}
     d.setdefault("rates", np.zeros(len(d["images"]), bool))
+    if "vie" in d:
+        # Un coup, et la seconde qui l'a provoqué
+        d["coups"] = np.zeros(len(d["images"]), bool)
+        d["coups"][[i for i, _ in coups(d["vie"])]] = True
+        d["avant_coup"] = avant_un_coup(len(d["images"]), np.flatnonzero(d["coups"]), d["segments"])
+    else:
+        d["avant_coup"] = np.zeros(len(d["images"]), bool)
     return d
 
 

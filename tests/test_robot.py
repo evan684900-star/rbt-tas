@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from robot import analyses, cerveau, experts, sessions
+from robot import analyses, cerveau, experts, sessions, vie
 from robot.touches import NOMS
 
 
@@ -154,3 +154,53 @@ def test_les_rates_ne_sont_pas_appris():
     sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, rates=rates)
     noms, *_, poids, ecartees = cerveau.charger_exemples("Jeu")
     assert noms == ["DROITE", "GAUCHE"] and not poids[:700].any() and ecartees == 700
+
+
+def test_lecture_de_la_vie():
+    def ecran(part, couleur=(236, 60, 40)):
+        im = Image.new("RGB", (400, 300), (20, 25, 50))
+        im.paste((40, 10, 10), (20, 20, 120, 30))
+        im.paste(couleur, (20, 20, 20 + int(100 * part), 30))
+        return im
+
+    j = vie.Jauge.etalonner(ecran(1), (20 / 400, 20 / 300, 120 / 400, 30 / 300))
+    for part in (1, 0.6, 0.2, 0):
+        assert j.lire(ecran(part)) == pytest.approx(part, abs=0.03)
+    assert j.lire(ecran(0.5, (230, 200, 40))) == pytest.approx(0.5, abs=0.03)  # la barre vire au jaune
+    grande = ecran(0.6).resize((1200, 900))
+    assert j.lire(grande) == pytest.approx(0.6, abs=0.03)
+    with pytest.raises(ValueError):
+        vie.Jauge.etalonner(ecran(1), (0.5, 0.5, 0.8, 0.8))
+
+
+def test_coups():
+    v = np.ones(300)
+    v[50:] = 0.8                       # un coup
+    v[50:56:2] = 0                     # la barre clignote
+    v[98:130] = 0                      # menu : la barre disparaît
+    v[95:98] = 0.6, 0.3, 0.1           # en fondu
+    v[150:] = np.linspace(0.8, 0.95, 150)  # soin
+    v[220:] = 0.3                      # gros coup
+    v[260:] = 0                        # mort
+    recus = vie.coups(v)
+    assert [i for i, _ in recus] == pytest.approx([50, 220, 260], abs=8)
+    assert recus[0][1] == pytest.approx(0.2 / 0.95, abs=0.06)
+    assert not vie.coups(np.zeros(100)) and not vie.coups([])
+    m = vie.avant_un_coup(10, [6], np.array([1] * 4 + [2] * 6))
+    assert m.tolist() == [False] * 4 + [True] * 3 + [False] * 3
+
+
+def test_la_seconde_avant_un_coup_n_est_pas_apprise():
+    im, t, h, s = fausse_partie()
+    v = np.ones(len(im))
+    v[700:] = 0.7
+    d = sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, vie=v,
+                             vues=[(700, Image.new("RGB", (40, 30)))])
+    [a] = sessions.lister("Jeu")
+    [c] = a["coups"]
+    assert abs(c["image"] - 700) <= 3 and c["perte"] == pytest.approx(30, abs=1) and c["touches"]
+    assert (d / c["capture"]).exists()
+    assert "1 coup reçu" in " ".join(analyses.remarques(a, []))
+    poids = cerveau.charger_exemples("Jeu")[5]
+    assert not poids[688:700].any() and poids[600:670].any()
+    assert a["images_humaines"] == len(im) - 16

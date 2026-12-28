@@ -96,12 +96,13 @@ def charger_exemples(jeu):
     compte = {}
     for d in donnees:
         t = d["touches"] > 0
-        appuis = t & ~np.vstack([np.zeros_like(t[:1]), t[:-1]]) & (d["humain"] & ~d["rates"])[:, None]
+        appuis = t & ~np.vstack([np.zeros_like(t[:1]), t[:-1]]) & (d["humain"] & ~d["rates"] & ~d["avant_coup"])[:, None]
         for nom, c in zip(d["noms"].tolist(), appuis.sum(axis=0)):
             compte[nom] = compte.get(nom, 0) + int(c)
     noms = sorted(n for n, c in compte.items() if c >= MIN_APPUIS)
-    if sum((d["humain"] & ~d["rates"]).sum() for d in donnees) < MIN_IMAGES:
-        raise DonneesInsuffisantes("C'est trop court : joue au moins 30 secondes (10 minutes, c'est mieux).")
+    if sum((d["humain"] & ~d["rates"] & ~d["avant_coup"]).sum() for d in donnees) < MIN_IMAGES:
+        raise DonneesInsuffisantes("C'est trop court : il me faut au moins 30 secondes sans coup reçu "
+                                   "(10 minutes, c'est mieux).")
     if not noms:
         raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue au clavier dans la fenêtre du jeu.")
 
@@ -110,12 +111,13 @@ def charger_exemples(jeu):
     base = 0
     for d in donnees:
         n, complete = len(d["images"]), d["humain"].all()
-        humain = d["humain"] & ~d["rates"]
+        # Ni les ratés signalés, ni la seconde qui a mené à un coup : on ne veut pas les refaire.
+        humain = d["humain"] & ~d["rates"] & ~d["avant_coup"]
         if not complete:
             refaits = essais_remplaces(d["images"], d["touches"], humain)
             humain &= ~refaits
             ecartees += int(refaits.sum())
-        ecartees += int(d["rates"].sum())
+        ecartees += int((d["humain"] & (d["rates"] | d["avant_coup"])).sum())
         colonnes = d["noms"].tolist()
         y = d["touches"][:, [colonnes.index(nom) for nom in noms]]
         c = (np.arange(n) // BLOC) % UN_BLOC_SUR == UN_BLOC_SUR // 2
@@ -231,5 +233,6 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
                                 for d in range(0, len(i_ctl), 256)])
         cerveau.seuils, cerveau.fidelite = _regler_seuils(proba, touches[i_ctl] > 0)
     cerveau.ecartees = ecartees
+    cerveau.coups = sum(c["humain"] for s in sessions.lister(jeu) for c in s["coups"] or [])
     cerveau.sauver(jeu)
     return cerveau

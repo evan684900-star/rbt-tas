@@ -25,15 +25,20 @@ façon de faire, rappuie sur `F9`. Puis relance l'entraînement. Il apprend surt
 
 Il ne copie pas tes erreurs, tant qu'il peut les reconnaître :
 
+- **Tu prends un coup** : clique une fois sur **Montrer ma barre de vie** et entoure-la à la souris.
+  Dès que ta vie baisse, il sait que la seconde d'avant était une erreur. Rien à régler pour Nétherion.
 - **`F2` = « oups, raté »** : les 3 dernières secondes ne servent pas de modèle. Rappuie aussitôt pour
   remonter de 3 secondes de plus. Ça marche aussi pendant « Regarde-moi jouer ».
 - **Tu recommences le passage** : pendant une correction `F9`, si tu repasses au même endroit dans la
   minute en jouant autrement, il ne garde que ton dernier essai.
 
-Refais donc toujours le passage **en le réussissant** : c'est cet essai-là qu'il copie. Sans `F2` ni
-deuxième essai, il ne peut pas deviner qu'un geste était raté.
+Refais donc toujours le passage **en le réussissant** : c'est cet essai-là qu'il copie. Sans coup
+reçu, `F2` ou deuxième essai, il ne peut pas deviner qu'un geste était raté.
 
-La page **Analyses** montre pour chaque partie le rythme, les touches utilisées, les zones animées
+La barre de vie peut être une barre ou des cœurs, mais pas un nombre. Une mort d'un seul coup avec
+beaucoup de vie peut lui échapper : il croit que la barre est cachée par un menu. Utilise `F2`.
+
+La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, le rythme, les touches utilisées, les zones animées
 de l'écran, et compare le robot à toi.
 
 ## Deux sortes de joueurs

@@ -3,10 +3,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -14,13 +14,14 @@ from . import analyses, experts, sessions
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
-from .moteur import IPS, Moteur
+from .moteur import IPS, Capteur, Moteur
 from .systeme import creer_systeme
 from .touches import NOMS, etiquette
+from .vie import Jauge
 
 STYLE = """
 * { font-family: "Segoe UI", "Inter", "DejaVu Sans"; font-size: 13px; color: #efefef; }
-QMainWindow, QScrollArea, #page { background: #0b0b0b; border: 0; }
+QMainWindow, QDialog, QScrollArea, #page { background: #0b0b0b; border: 0; }
 #barre { background: #131313; border-right: 1px solid #262626; }
 #logo { font-size: 20px; font-weight: 700; }
 #titre { font-size: 22px; font-weight: 600; }
@@ -114,6 +115,88 @@ class Tuile(Carte):
         self.corps.addWidget(self.valeur)
 
 
+def en_pixmap(image):
+    octets = image.tobytes()
+    return QPixmap.fromImage(QImage(octets, image.width, image.height, image.width * 3, QImage.Format.Format_RGB888))
+
+
+class ChoixZone(QLabel):
+    """Capture du jeu sur laquelle on trace un rectangle à la souris."""
+
+    def __init__(self, image, taille_max, fini):
+        super().__init__()
+        self.setPixmap(en_pixmap(image).scaled(taille_max, Qt.AspectRatioMode.KeepAspectRatio,
+                                               Qt.TransformationMode.SmoothTransformation))
+        self.setFixedSize(self.pixmap().size())
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.debut, self.zone, self.fini = None, QRect(), fini
+
+    def mousePressEvent(self, e):
+        self.debut, self.zone = e.position().toPoint(), QRect()
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.debut is not None:
+            self.zone = QRect(self.debut, e.position().toPoint()).normalized() & self.rect()
+            self.update()
+
+    def mouseReleaseEvent(self, _):
+        self.debut = None
+        self.fini()
+
+    def fractions(self):
+        l, h, z = self.width(), self.height(), self.zone
+        return z.x() / l, z.y() / h, (z.x() + z.width()) / l, (z.y() + z.height()) / h
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self.zone.isEmpty():
+            p = QPainter(self)
+            p.setPen(QPen(QColor("#0b0b0b"), 4))
+            p.drawRect(self.zone)
+            p.setPen(QPen(QColor("#ffffff"), 2))
+            p.drawRect(self.zone)
+
+
+class DialogueVie(QDialog):
+    def __init__(self, parent, image):
+        super().__init__(parent)
+        self.setWindowTitle("Ta barre de vie")
+        self.image, self.jauge = image, None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(12)
+        v.addWidget(texte("Entoure ta barre de vie à la souris", "soustitre"))
+        v.addWidget(texte("Au plus près de la barre ou des cœurs, sans le reste. Ta vie doit être pleine, ou presque.",
+                          "doux", True))
+        place = (parent.screen() if parent else QApplication.primaryScreen()).availableSize()
+        self.choix = ChoixZone(image, QSize(int(place.width() * 0.75), int(place.height() * 0.65)), self._tracee)
+        v.addWidget(self.choix)
+        self.etat = texte("", "etat", True)
+        v.addWidget(self.etat)
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        self.ok = bouton("C'est bon", self.accept, "principal")
+        self.ok.setEnabled(False)
+        ligne.addWidget(self.ok)
+        v.addLayout(ligne)
+
+    def _tracee(self):
+        self.jauge = None
+        z = self.choix.zone
+        if z.width() >= 6 and z.height() >= 2:
+            try:
+                self.jauge = Jauge.etalonner(self.image, self.choix.fractions())
+                self.etat.setText("Barre repérée !")
+            except ValueError as x:
+                self.etat.setText(str(x))
+        else:
+            self.etat.setText("Trop petit : clique, garde appuyé et tire un rectangle.")
+        changer(self.etat, "erreur", self.jauge is None)
+        self.ok.setEnabled(self.jauge is not None)
+
+
 class Ecran(QLabel):
     """Aperçu du jeu, redimensionné sans déformer."""
 
@@ -125,10 +208,8 @@ class Ecran(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def montrer(self, image):
-        octets = image.tobytes()
-        q = QImage(octets, image.width, image.height, image.width * 3, QImage.Format.Format_RGB888)
-        self.setPixmap(QPixmap.fromImage(q).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                                   Qt.TransformationMode.SmoothTransformation))
+        self.setPixmap(en_pixmap(image).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                               Qt.TransformationMode.SmoothTransformation))
 
 
 class PageJouer(QWidget):
@@ -161,6 +242,12 @@ class PageJouer(QWidget):
         g.setColumnStretch(0, 1)
         g.setColumnStretch(2, 1)
         choix.corps.addLayout(g)
+        vie = QHBoxLayout()
+        self.info_vie = texte("", "doux", True)
+        self.b_vie = bouton("Montrer ma barre de vie", self.montrer_vie)
+        vie.addWidget(self.info_vie, 1)
+        vie.addWidget(self.b_vie)
+        choix.corps.addLayout(vie)
         v.addWidget(choix)
 
         milieu = QHBoxLayout()
@@ -179,13 +266,13 @@ class PageJouer(QWidget):
 
         etapes = QVBoxLayout()
         etapes.setSpacing(10)
-        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus. F2 si tu te loupes.")
+        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus. F2 : oups.")
         self.b_voir = bouton("Regarde-moi jouer", self.observer, "principal")
         self.c_apprendre = Carte("2. Il s'entraîne")
         self.infos = texte("", "doux", True)
         self.c_apprendre.corps.addWidget(self.infos)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
-        self.c_jouer = Carte("3. Il joue", "F9 : montre-lui à sa place. F2 : oups, raté. F8 : stop.")
+        self.c_jouer = Carte("3. Il joue", "F9 : corrige-le. F2 : oups. F8 : stop.")
         self.joueur = QComboBox()
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
         self.c_jouer.corps.addWidget(self.joueur)
@@ -208,7 +295,8 @@ class PageJouer(QWidget):
         ligne.setSpacing(14)
         self.t_duree, self.t_appuis = Tuile("Temps joué"), Tuile("Appuis par minute")
         self.t_certitude, self.t_touches = Tuile("Certitude du robot"), Tuile("Touches enfoncées")
-        for t in (self.t_duree, self.t_appuis, self.t_certitude, self.t_touches):
+        self.t_coups = Tuile("Coups reçus")
+        for t in (self.t_duree, self.t_coups, self.t_appuis, self.t_certitude, self.t_touches):
             ligne.addWidget(t, 1)
         v.addLayout(ligne)
 
@@ -261,6 +349,12 @@ class PageJouer(QWidget):
         else:
             t = "Aucune partie à étudier pour l'instant."
         self.infos.setText(t)
+        self.a_sa_vie = bool(jeu) and sessions.fichier_vie(jeu).exists()
+        self.info_vie.setText(
+            "Je surveille ta barre de vie : chaque coup reçu devient une leçon." if self.a_sa_vie else
+            "Je connais déjà la barre de vie de ce jeu, rien à régler." if jeu and experts.connait_la_vie(jeu) else
+            "Montre-moi ta barre de vie : je saurai quand tu prends un coup, et je ne referai pas la même erreur.")
+        self.b_vie.setText("Changer" if self.a_sa_vie else "Montrer ma barre de vie")
         choix = [("Robot qui apprend", "robot")] * self.a_un_cerveau
         choix += [("Bot expert", "expert")] * bool(jeu and experts.trouver(jeu))
         avant = self.joueur.currentData()
@@ -275,6 +369,7 @@ class PageJouer(QWidget):
     def boutons(self):
         libre, fen, jeu = not self.moteur.occupe, self.fenetres.currentData() is not None, bool(self.nom_jeu())
         self.b_voir.setEnabled(libre and fen and jeu)
+        self.b_vie.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -282,6 +377,23 @@ class PageJouer(QWidget):
             w.setEnabled(libre)
 
     # --- actions ---
+    def montrer_vie(self):
+        fen = self.fenetres.currentData()
+        self.systeme.activer(fen)
+        QTimer.singleShot(500, lambda: self._capturer_vie(fen))  # le temps que le jeu passe devant
+
+    def _capturer_vie(self, fen):
+        zone = self.systeme.zone(fen) if self.systeme.existe(fen) else None
+        image = Capteur().capturer(zone) if zone else None
+        self.window().activateWindow()
+        if image is None:
+            self.moteur.etat.message = "Je ne vois pas la fenêtre du jeu. Est-elle réduite ou fermée ?"
+            return
+        d = DialogueVie(self.window(), image)
+        if d.exec() == QDialog.DialogCode.Accepted:
+            d.jauge.sauver(sessions.fichier_vie(self.nom_jeu()))
+            self.rafraichir()
+
     def observer(self):
         self.moteur.observer(self.fenetres.currentData(), self.nom_jeu())
         self.boutons()
@@ -326,10 +438,46 @@ class PageJouer(QWidget):
         if e.mode in ("observation", "jeu"):
             self.t_duree.valeur.setText(format_duree(e.duree))
             self.t_appuis.valeur.setText(nombre(e.appuis_minute))
+            self.t_coups.valeur.setText("–" if e.coups is None else str(e.coups))
             self.t_certitude.valeur.setText("–" if e.certitude is None else f"{e.certitude * 100:.0f} %")
             self.t_touches.valeur.setText("  ".join(etiquette(n) for n in NOMS if n in e.touches) or "–")
         elif self.t_touches.valeur.text() != "–":
             self.t_touches.valeur.setText("–")
+
+
+class GalerieCoups(QWidget):
+    """Les coups les plus douloureux : l'écran juste avant, l'heure, la perte et les touches tenues."""
+    COLONNES, MAXI = 3, 6
+
+    def __init__(self):
+        super().__init__()
+        self.grille = QGridLayout(self)
+        self.grille.setContentsMargins(0, 0, 0, 0)
+        self.grille.setSpacing(14)
+        for c in range(self.COLONNES):
+            self.grille.setColumnStretch(c, 1)
+
+    def montrer(self, coups, dossier):
+        while self.grille.count():
+            w = self.grille.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        pires = sorted(sorted(coups, key=lambda c: -c["perte"])[:self.MAXI], key=lambda c: c["image"])
+        for k, c in enumerate(pires):
+            case = QWidget()
+            v = QVBoxLayout(case)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(6)
+            image = QPixmap(str(Path(dossier) / c["capture"])) if c["capture"] else QPixmap()
+            if not image.isNull():
+                vue = QLabel()
+                vue.setPixmap(image.scaledToWidth(205, Qt.TransformationMode.SmoothTransformation))
+                v.addWidget(vue)
+            v.addWidget(texte(f"À {format_duree(c['temps'])} : {nombre(c['perte'])} % de vie en moins"))
+            tenues = " + ".join(etiquette(t) for t in c["touches"]) or "rien"
+            v.addWidget(texte(f"Touches tenues juste avant : {tenues}", "doux", True))
+            v.addStretch()
+            self.grille.addWidget(case, k // self.COLONNES, k % self.COLONNES)
 
 
 class PageAnalyses(QWidget):
@@ -368,7 +516,7 @@ class PageAnalyses(QWidget):
         v.addWidget(self.entete)
         tuiles = QHBoxLayout()
         tuiles.setSpacing(14)
-        self.t = {k: Tuile(n) for k, n in (("duree", "Temps joué"), ("appuis", "Appuis par minute"),
+        self.t = {k: Tuile(n) for k, n in (("duree", "Temps joué"), ("coups", "Coups reçus"), ("appuis", "Appuis par minute"),
                                           ("actif", "Temps actif"), ("dernier", "Certitude moyenne"))}
         for t in self.t.values():
             tuiles.addWidget(t, 1)
@@ -378,6 +526,12 @@ class PageAnalyses(QWidget):
         self.remarques = texte("", "", True)
         r.corps.addWidget(self.remarques)
         v.addWidget(r)
+
+        self.c_coups = Carte("Où et comment les coups sont tombés",
+                             "L'écran juste avant les coups qui ont fait le plus mal")
+        self.g_coups = GalerieCoups()
+        self.c_coups.corps.addWidget(self.g_coups)
+        v.addWidget(self.c_coups)
 
         rythme = Carte("Rythme de jeu", "Appuis par minute au fil de la session")
         self.g_appuis = Chronologie("appuis par minute")
@@ -467,6 +621,10 @@ class PageAnalyses(QWidget):
         self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Partie du bot expert' if s['expert'] else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
         self.t["duree"].valeur.setText(format_duree(s["duree"]))
         self.t["appuis"].valeur.setText(nombre(s["appuis_minute"]))
+        self.t["coups"].setVisible(s["coups"] is not None)
+        self.t["coups"].valeur.setText(str(len(s["coups"] or [])))
+        self.c_coups.setVisible(bool(s["coups"]))
+        self.g_coups.montrer(s["coups"] or [], s["dossier"])
         self.t["actif"].valeur.setText(f"{nombre(s['temps_actif'])} %")
         self.t["dernier"].setVisible(s["certitude"] is not None)
         self.t["dernier"].valeur.setText(f"{nombre(s['certitude'] or 0)} %")
