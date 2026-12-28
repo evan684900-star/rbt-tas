@@ -12,17 +12,23 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import sessions, stockage
+from . import panneau, sessions, stockage
 
 SEUIL = 0.55          # sur une vraie capture : 0,67 et plus pour les bâtiments présents, 0,34 au plus pour les autres
 SEUIL_ZOOM = 0.7
-ZOOMS = np.geomspace(1.5, 7, 60)
+SEUIL_MORCEAUX = 0.65 # bâtiment en partie caché : 0,75 et plus quand un quart est masqué, 0,47 au plus ailleurs
+TOUS_LES = 4          # images entre deux recherches de bâtiments cachés, plus lentes
+MORCEAUX = (3, 4)     # lignes et colonnes de découpe
+ZOOM_COURANT = 3.25   # vu sur la capture d'un vrai joueur : on commence par là
+ZOOMS = sorted(np.geomspace(1.5, 7, 60), key=lambda z: abs(np.log(z / ZOOM_COURANT)))
 TRI = 0.45            # premier tri, rapide, sur une image deux fois plus petite
 COTE_MINI = 24        # une image plus petite n'est qu'un morceau de bâtiment
-ESSAIS = 2
+VISEES = (0, -0.28, 0.28)  # où pointer pour ouvrir : le milieu, puis les côtés si quelque chose est devant
 ATTENTE = 25          # images à attendre qu'une fenêtre s'ouvre
 BLOQUE = 25           # images sans avancer avant de sauter
 SAUTS = 4
+PORTEE = 60           # à moins de 60 pixels de sprite du personnage, un bâtiment est sans doute à portée
+LOIN = 0.02           # où ranger le curseur (haut de l'écran) pour ne rien survoler
 BALADE = 90           # images (6 s) de marche de chaque côté pour découvrir d'autres bâtiments
 
 
@@ -33,13 +39,15 @@ class Batiment:
     y: float
     largeur: float
     visite: bool = False
+    devine: bool = False  # connu par le panneau « Interactions » seulement : position approximative
 
 
 class Reperage:
     """Trouve les bâtiments du jeu sur une capture."""
 
     def __init__(self, dossier):
-        self.sprites, self.zoom = [], None
+        self.sprites, self.zoom, self.dernier, self.tour = [], None, None, 0
+        self.prefere = None   # nom du bâtiment à chercher en priorité, après les stockages
         vus = set()
         for f in sorted((Path(dossier) / "mods" / "TC2.Base" / "content").rglob("Buildings/*/prefab.*.hjson")):
             t = f.read_text(encoding="utf-8-sig", errors="replace")
@@ -64,6 +72,8 @@ class Reperage:
             nom = re.search(r'\$name:\s*"([^"]+)"', t)
             self.sprites.append((nom[1] if nom else f.stem, self._gris(a[..., :3]), (a[..., 3] > 128).astype(np.float32)))
         self.sprites.sort(key=lambda s: s[0] != "Storage")
+        self.morceaux = [self._decouper(*s[1:]) for s in self.sprites]
+        self.panneau = panneau.Panneau(self.sprites)
 
     @staticmethod
     def _gris(a):
@@ -82,20 +92,64 @@ class Reperage:
         r = cv2.matchTemplate(vue, gris, cv2.TM_CCOEFF_NORMED, mask=masque)
         return np.where(np.isfinite(r), r, -1)
 
+    @staticmethod
+    def _decouper(gris, masque):
+        """[(y, x, morceau, masque ou None)] : les morceaux assez pleins et assez contrastés pour être reconnus."""
+        (h, l), (n, m), sortie = gris.shape, MORCEAUX, []
+        for i in range(n):
+            for j in range(m):
+                y0, y1, x0, x1 = h * i // n, h * (i + 1) // n, l * j // m, l * (j + 1) // m
+                a, b = gris[y0:y1, x0:x1], masque[y0:y1, x0:x1]
+                if b.mean() > 0.5 and a[b > 0].std() > 6:
+                    sortie.append((y0, x0, a, None if b.all() else b))
+        return sortie
+
+    def _notes_partielles(self, vue, k):
+        """Comme `_notes`, d'après la meilleure moitié des morceaux : le reste peut être caché par autre chose."""
+        (h, l), morceaux = self.sprites[k][1].shape, self.morceaux[k]
+        if h > vue.shape[0] or l > vue.shape[1] or len(morceaux) < 6:
+            return None
+        cartes = []
+        for y, x, a, b in morceaux:
+            c = cv2.matchTemplate(vue, a, cv2.TM_CCOEFF_NORMED, mask=b)
+            c = np.clip(np.where(np.isfinite(c), c, -1), -1, 1)
+            cartes.append(c[y:y + vue.shape[0] - h + 1, x:x + vue.shape[1] - l + 1])
+        cartes, n = np.stack(cartes), len(cartes) - max(3, len(cartes) // 2)
+        return np.partition(cartes, n, axis=0)[n:].mean(axis=0)
+
     def calibrer(self, image):
         """Cherche le zoom de la caméra sur les stockages visibles. Renvoie True s'il est trouvé."""
         stock = next((s for s in self.sprites if s[0] == "Storage"), None)
         if stock is None:
             return False
 
+        self.tour = 0
+
         def note(zoom):
             r = self._notes(self._vue(image, zoom), stock)
             return -1 if r is None else float(r.max())
 
-        meilleur = max(ZOOMS, key=note)
-        meilleur = max(np.linspace(meilleur * 0.98, meilleur * 1.02, 9), key=note)
-        self.zoom = float(meilleur) if note(meilleur) >= SEUIL_ZOOM else None
-        return self.zoom is not None
+        # Pour un stockage caché, plus lent à chercher, on se limite aux alentours du personnage.
+        l, h = image.size
+        centre = image.crop((round(l * 0.2), round(h * 0.2), round(l * 0.8), round(h * 0.85))) if l > 900 else image
+
+        def note_partielle(zoom):
+            r = self._notes_partielles(self._vue(centre, zoom), 0)
+            return -1 if r is None else float(r.max())
+
+        for juge, seuil in ((note, SEUIL_ZOOM), (note_partielle, SEUIL_MORCEAUX)):
+            if self.dernier and juge(self.dernier) >= seuil:  # le zoom de la dernière mission convient encore
+                self.zoom = self.dernier
+                return True
+            meilleur = next((z for z in ZOOMS if juge(z) >= seuil), None)
+            if meilleur is None:
+                continue
+            meilleur = max(np.linspace(meilleur * 0.96, meilleur * 1.04, 17), key=juge)
+            if juge(meilleur) >= seuil:
+                self.zoom = self.dernier = float(meilleur)
+                return True
+        self.zoom = None
+        return False
 
     def chercher(self, image):
         """[(nom, x, y, largeur)] du centre de chaque bâtiment, en fractions de l'image pour x et y."""
@@ -119,9 +173,24 @@ class Reperage:
                 _, note, _, (x, y) = cv2.minMaxLoc(fin)
                 if note >= SEUIL:
                     trouves.append((note, s[0], (x0 + x + l / 2) / vue.shape[1], (y0 + y + h / 2) / vue.shape[0], l))
-        gardes = []
+        # Bâtiments en partie cachés : plus lent, donc un seul modèle par image, le stockage une fois sur deux.
+        n, reste = divmod(self.tour, TOUS_LES)
+        self.tour += 1
+        voulu = next((i for i, s in enumerate(self.sprites) if s[0] == self.prefere), 0)
+        k = (0, voulu, 0, (n // 4) % len(self.sprites))[n % 4]
+        r = self._notes_partielles(vue, k) if reste == 0 else None
+        h, l = self.sprites[k][1].shape
+        for _ in range(8 if r is not None else 0):
+            _, note, _, (x, y) = cv2.minMaxLoc(r)
+            if note < SEUIL_MORCEAUX:
+                break
+            r[max(0, y - h // 2): y + h // 2 + 1, max(0, x - l // 2): x + l // 2 + 1] = -1
+            trouves.append((note - 0.3, self.sprites[k][0], (x + l / 2) / vue.shape[1], (y + h / 2) / vue.shape[0], l))
+        # À un même endroit, un seul bâtiment : le mieux reconnu, vu en entier de préférence.
+        gardes, hauteurs = [], {s[0]: s[1].shape[0] for s in self.sprites}
         for _, nom, x, y, l in sorted(trouves, reverse=True):
-            if all(abs(x - g[1]) * vue.shape[1] > (l + g[3]) / 4 or abs(y - g[2]) * vue.shape[0] > 12 for g in gardes):
+            if all(abs(x - g[1]) * vue.shape[1] > (l + g[3]) / 4
+                   or abs(y - g[2]) * vue.shape[0] > (hauteurs[nom] + hauteurs[g[0]]) / 4 for g in gardes):
                 gardes.append((nom, x, y, l))
         return gardes
 
@@ -145,6 +214,7 @@ class Mission:
 
     def __init__(self, reperage, lecteur, besoins, marche=("Q", "D"), destination=None, nom_destination=None):
         self.reperage, self.lecteur = reperage, lecteur
+        reperage.prefere = destination
         self.objets = {o.cle: o for o, _ in besoins}
         self.voulu = {o.cle: float(n) for o, n in besoins}
         self.pris = dict.fromkeys(self.voulu, 0.0)
@@ -160,6 +230,7 @@ class Mission:
         self.resultat, self.dit = None, "Je cherche les bâtiments autour de toi."
         self.etape, self.depuis, self.cible = self._aller, 0, None
         self.essais = 0
+        self.file, self.par_panneau, self.rang = None, None, 0
         self.vus_ici = None
         self.balade = 0
 
@@ -170,6 +241,7 @@ class Mission:
     def pause(self):
         """Le joueur a repris la main : on repartira de l'endroit où il laisse le personnage."""
         self.cible, self.livraison, self.precedente, self.sens = None, False, None, 0
+        self.file, self.par_panneau = None, None
         self._passer(self._aller)
 
     def _finir(self, message):
@@ -206,7 +278,8 @@ class Mission:
         vus = [(nom, x * l, y * h, w) for nom, x, y, w in self.reperage.chercher(image)]
         self.decalage = (np.zeros(2) if self.decalage is None else self.decalage) + self._glisse(image)
         # On recale sur les bâtiments connus : le décalage qui explique le mieux ce qu'on revoit.
-        candidats = [np.array([b.x - x, b.y - y]) for nom, x, y, _ in vus for b in self.batiments if b.nom == nom]
+        candidats = [np.array([b.x - x, b.y - y]) for nom, x, y, _ in vus
+                     for b in self.batiments if b.nom == nom and not b.devine]
         candidats = [c for c in candidats if np.hypot(*(c - self.decalage)) < 60]
         if candidats:
             def accord(c):
@@ -215,9 +288,38 @@ class Mission:
             self.decalage = max(candidats, key=accord)
         for nom, x, y, w in vus:
             x, y = x + self.decalage[0], y + self.decalage[1]
-            if not any(abs(b.x - x) < 10 and abs(b.y - y) < 10 for b in self.batiments):
+            if any(abs(b.x - x) < 10 and abs(b.y - y) < 10 and not b.devine for b in self.batiments):
+                continue
+            devine = next((b for b in self.batiments if b.devine and b.nom == nom and np.hypot(b.x - x, b.y - y) < PORTEE), None)
+            if devine:  # on le voit enfin : sa vraie position
+                devine.x, devine.y, devine.largeur, devine.devine = x, y, w, False
+            else:
                 self.batiments.append(Batiment(nom, x, y, w))
         return l, h
+
+    def _deviner(self, image, l, h):
+        """Ajoute les bâtiments que le jeu dit à portée et qu'on ne voit pas : cachés derrière autre chose."""
+        noms = [nom for nom, _, _ in self.reperage.panneau.lire(image) or ()]
+        x, y = self.decalage + (l / 2, h / 2)
+        for nom in set(noms):
+            connus = sum(b.nom == nom and np.hypot(b.x - x, b.y - y) < PORTEE + b.largeur / 2 for b in self.batiments)
+            for _ in range(noms.count(nom) - connus):
+                self.batiments.append(Batiment(nom, x, y, 40, devine=True))
+
+    def _entrees(self, image):
+        """Où cliquer dans le panneau « Interactions » pour ouvrir la cible : [(x, y)]. Vide s'il ne l'affiche pas."""
+        cases = [(x, y) for nom, x, y in self.reperage.panneau.lire(image) or () if nom == self.cible.nom]
+        if self.cible.nom != self.destination:
+            return cases  # deux stockages côte à côte : impossible de savoir lequel est lequel, on ouvre tout
+        # Pour la destination, toujours la même case : le jeu garde le même ordre.
+        if self.arrivee is None:
+            self.rang = len(cases)
+            return cases[:1]
+        if self.livraison:
+            return cases[:1] if len(cases) in (1, self.rang) else []
+        if len(cases) == 1 and not self.cible.devine:
+            return cases  # une seule à portée : celle devant laquelle on se tient
+        return cases[1:] if len(cases) == self.rang else []
 
     def _a_l_ecran(self, b, l, h):
         return (b.x - self.decalage[0]) / l, (b.y - self.decalage[1]) / h
@@ -227,8 +329,11 @@ class Mission:
         if reprise:
             self.pause()
         self.depuis += 1
-        if self.reperage.zoom is None and not self.reperage.calibrer(image):
-            return self._finir("Je ne vois aucun stockage à l'écran. Place-toi à côté d'un stockage, puis relance-moi.")
+        if self.reperage.zoom is None and not self.reperage.calibrer(image) and self.reperage.panneau.lire(image):
+            # Aucun bâtiment visible, mais le jeu en annonce à portée : ils sont cachés.
+            self.reperage.zoom = self.reperage.dernier or ZOOM_COURANT
+        if self.reperage.zoom is None:
+            return self._finir("Je ne vois aucun stockage à l'écran. Place-toi à côté d'un stockage dont on voit au moins la moitié, puis relance-moi.")
         touches, certitude, vise = self.etape(image)
         self.sens = (self.droite in touches) - (self.gauche in touches)
         return touches, certitude, vise
@@ -264,9 +369,13 @@ class Mission:
 
     def _aller(self, image):
         milieu = (0.5, 0.5)  # curseur au centre : la caméra reste sur le personnage
-        if self.depuis < 6 and self.cible is None:
+        if self.depuis < 2 and self.cible is None:
             return set(), None, milieu
         l, h = self._suivre(image)
+        if self.depuis % 8 == 7 and not self.livraison:
+            self._deviner(image, l, h)
+        if self.depuis < 8 and self.cible is None:  # le temps de repérer aussi les bâtiments cachés
+            return set(), None, milieu
         if self.cible is None:
             self.cible = self._choisir(self.decalage[0] + l / 2)
             if self.cible is None:
@@ -285,7 +394,7 @@ class Mission:
         x, _ = self._a_l_ecran(self.cible, l, h)
         dx = (x - 0.5) * l
         if abs(dx) < self.cible.largeur * 0.25:
-            self.essais = 0
+            self.essais, self.file, self.par_panneau = 0, None, None
             self._passer(self._ouvrir)
             return set(), None, milieu
         if self.record is None or abs(dx) < self.record - 2:
@@ -311,10 +420,16 @@ class Mission:
             self._suivre(image)
             self.vus_ici = stockage.trouver_blocs(image)  # cases déjà affichées : barre d'objets, inventaire
             self.dit = f"J'ouvre : {self.cible.nom}."
+            if self.file is None:
+                self.file = self._entrees(image)
+            self.par_panneau = self.file.pop(0) if self.file else None
+        if self.par_panneau:
+            return self._ouvrir_panneau(image)
         l, h = image.width / self.reperage.zoom, image.height / self.reperage.zoom
         if self.depuis % 5 == 0 and self.depuis < 10:
             self._suivre(image)
-        vise = tuple(np.clip(self._a_l_ecran(self.cible, l, h), 0.02, 0.98))
+        x, y = self._a_l_ecran(self.cible, l, h)
+        vise = tuple(np.clip((x + VISEES[self.essais] * self.cible.largeur / l, y), 0.02, 0.98))
         if self.depuis < 10:
             return set(), None, vise
         if self.depuis < 13:
@@ -323,12 +438,24 @@ class Mission:
             self._passer(self._lire)
         elif self.depuis > 13 + ATTENTE:
             self.essais += 1
-            if self.essais >= ESSAIS:
+            if self.essais >= len(VISEES):
                 self._abandonner()
                 self._passer(self._aller)
             else:
                 self._passer(self._ouvrir)
         return set(), None, vise
+
+    def _ouvrir_panneau(self, image):
+        """Clic gauche sur la case du bâtiment dans le panneau, puis curseur à l'écart (survoler la case ouvre une bulle)."""
+        if self.depuis < 12:
+            return {"CLIC_G"} if 8 <= self.depuis < 10 else set(), None, self.par_panneau
+        if self.depuis >= 20:
+            if self._fenetre(image):
+                self._passer(self._lire)
+            elif self.depuis > 20 + ATTENTE:  # rien : case suivante, ou à défaut la touche E
+                self.par_panneau = None
+                self._passer(self._ouvrir)
+        return set(), None, (0.5, LOIN)
 
     def _fenetre(self, image, nouvelles=True):
         """Les cases apparues depuis qu'on a appuyé sur E, ou celles du joueur, déjà là avant."""
@@ -421,17 +548,27 @@ class Mission:
         return self._finir(texte + (f"Il manque : {self._liste(manque)}." if manque else "Tout y est, à toi de lancer la fabrication !"))
 
     def _fermer(self, image):
-        if self.depuis < 4:
+        if self.par_panneau and self.depuis < 12:  # un second clic sur la même case referme
+            return {"CLIC_G"} if 8 <= self.depuis < 10 else set(), None, self.par_panneau
+        if self.par_panneau and self.depuis < 20:
+            return set(), None, (0.5, LOIN)
+        if not self.par_panneau and self.depuis < 4:
             return {"E"}, None, None
         if self.depuis < 12:
             return set(), None, None
         if self._fenetre(image) and self.depuis < 60:
-            if self.depuis > 30:
+            if self.depuis > 38:
                 self.depuis = 0  # pas fermé : on réessaie
                 self.essais += 1
                 if self.essais > 3:
                     return self._finir("Je n'arrive pas à refermer cette fenêtre, je te laisse la main.")
             return set(), None, None
+        if self.file and self.manque():  # d'autres bâtiments du même nom, à portée d'ici
+            self._passer(self._ouvrir)
+            return set(), None, None
+        if self.par_panneau and self.cible.nom != self.destination:
+            for b in self.batiments:  # le panneau les a tous ouverts
+                b.visite |= b.nom == self.cible.nom and np.hypot(b.x - self.cible.x, b.y - self.cible.y) < PORTEE / 2
         self.cible.visite, self.cible = True, None
         if not self.manque() and not any(self.pris.values()):
             return self._finir(f"Rien à aller chercher : tout est déjà dans {self.nom_destination}.")

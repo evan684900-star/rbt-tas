@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from robot import interface, missions, objets, recettes, sessions, stockage
 from test_interface import fenetre  # noqa: F401
@@ -31,7 +31,7 @@ class FauxTC2:
         self.base, self.x, self.mur, self.y = base, x, mur, 0
         self.batiments = [(nom, bx, list(contenu)) for nom, bx, contenu in batiments]
         self.sprites = {p.stem: Image.open(p).convert("RGBA") for p in dossier.rglob("Buildings/*/*.png")}
-        self.plein = False
+        self.plein, self.caisses, self.panneau, self.invisibles, self.touche_e = False, [], False, (), True
         r = np.random.default_rng(5)
         blocs = np.repeat(np.repeat(r.integers(-20, 20, (10, 500, 1)), 8, 0), 8, 1)
         self.sol = Image.fromarray(np.clip(blocs + [80, 60, 50], 0, 255).astype(np.uint8))
@@ -46,18 +46,33 @@ class FauxTC2:
         d = ImageDraw.Draw(im)
         im.paste(self.sol.crop((round(self.camera()) + 2000 - l // 2, 0, round(self.camera()) + 2000 - l // 2 + l, h - 150)), (0, 150))
         ecran = lambda x: round(x - self.camera() + l / 2)
-        for nom, bx, _ in self.batiments:
+        for k, (nom, bx, _) in enumerate(self.batiments):
+            if k in self.invisibles:
+                continue
             s = self.sprites[nom.lower()]
             im.paste(s, (ecran(bx) - s.width // 2, 150 - s.height), s)
+        for g, dr in self.caisses:
+            d.rectangle((ecran(g), 112, ecran(dr), 149), fill=(120, 100, 60), outline=(40, 30, 20))
         d.rectangle((ecran(self.x) - 4, 132 - self.y, ecran(self.x) + 4, 149 - self.y), fill=(200, 170, 140))
         im = im.resize((L, H), Image.Resampling.NEAREST)
         d = ImageDraw.Draw(im)
         for k in range(8):  # barre d'objets toujours affichée
             _case(im, d, self.base, 60 + 48 * k, 630, *(self.sac[k] if k < len(self.sac) else VIDE))
+        if self.panneau:
+            d.text((902, 40), "INTERACTIONS", font=ImageFont.load_default(22), fill=(240, 230, 210))
+            for n, k in enumerate(self.a_portee()):
+                x, y = 900 + 56 * (n % 3), 76 + 56 * (n // 3)
+                d.rectangle((x, y, x + 51, y + 51), fill=(23, 24, 20), outline=(109, 114, 97), width=2)
+                s = self.sprites[self.batiments[k][0].lower()]
+                g, h = s.width // 2 - 11, s.height // 2 - 11
+                im.paste(s.crop((g, h, g + 22, h + 22)).resize((44, 44), Image.Resampling.NEAREST), (x + 4, y + 4))
         if self.ouvert is not None:
             for k, (cle, n) in enumerate(self.batiments[self.ouvert][2]):
                 _case(im, d, self.base, 420 + 48 * (k % 4), 200 + 48 * (k // 4), cle, n)
         return im
+
+    def a_portee(self):
+        return [k for k, (_, bx, _) in enumerate(self.batiments) if abs(bx - self.x) < 50]
 
     def jouer(self, touches, vise):
         if vise:
@@ -68,7 +83,13 @@ class FauxTC2:
             if not (self.mur is not None and min(self.x, x) <= self.mur <= max(self.x, x) and not self.y):
                 self.x = x
         nouvelles = touches - self.avant
-        if "E" in nouvelles:
+        x, y = self.curseur[0] * L, self.curseur[1] * H
+        if "CLIC_G" in nouvelles and self.panneau and x > 890 and y < 400:
+            k = self.a_portee()[int((x - 900) // 56) + 3 * int((y - 76) // 56)]
+            self.ouvert = None if self.ouvert == k else k
+            self.avant = set(touches)
+            return
+        if "E" in nouvelles and self.touche_e:
             pres = [k for k, (_, bx, _) in enumerate(self.batiments) if abs(bx - self.x) < 30]
             self.ouvert = None if self.ouvert is not None else pres[0] if pres else None
         if "CLIC_G" in nouvelles and self.ouvert is not None and not self.plein:
@@ -108,6 +129,54 @@ def test_reperer_les_batiments(monde):
     vus = {nom: x for nom, x, _, _ in r.chercher(jeu.image())}
     assert vus == {"Storage": pytest.approx(0.5 - 60 / 400, abs=0.01), "Kitchen": pytest.approx(0.5 + 90 / 400, abs=0.01)}
     assert not r.calibrer(Image.new("RGB", (L, H), (90, 90, 90)))
+
+
+def test_batiments_en_partie_caches(monde):
+    """Une caisse devant chaque bâtiment, dès le départ : il faut trouver le zoom et les bâtiments quand même."""
+    dossier, c, base = monde
+    jeu = FauxTC2(dossier, base, [("Storage", -70, [("charbon", "7"), VIDE, VIDE, VIDE]),
+                                  ("Storage", 60, [("suif", "40"), VIDE, VIDE, VIDE])])
+    jeu.caisses = [(-94, -74), (58, 78)]
+    m = lancer(monde, jeu, 12)
+    assert m.pris == {"suif": 40} and "C'est fait" in m.resultat and len(m.batiments) == 2
+
+
+def test_stockage_invisible_ouvert_par_le_panneau(monde):
+    """Le stockage qui a tout est totalement caché, et E ne marche pas : le panneau « Interactions » suffit."""
+    dossier, c, base = monde
+    jeu = FauxTC2(dossier, base, [("Storage", 10, [("charbon", "7"), VIDE, VIDE, VIDE]),
+                                  ("Kitchen", 30, [VIDE] * 4), ("Storage", 40, [("suif", "40"), VIDE, VIDE, VIDE])])
+    jeu.panneau, jeu.invisibles, jeu.touche_e = True, (2,), False
+    m = lancer(monde, jeu, 12)
+    assert m.pris == {"suif": 40} and "C'est fait" in m.resultat and jeu.ouvert is None
+
+
+def test_rien_de_visible_mais_panneau(monde):
+    dossier, _, base = monde
+    jeu = FauxTC2(dossier, base, [("Storage", 20, [("suif", "40"), VIDE, VIDE, VIDE])])
+    jeu.panneau, jeu.invisibles = True, (0,)
+    assert lancer(monde, jeu, 12).pris == {"suif": 40}
+
+
+def test_livraison_par_le_panneau(monde):
+    """La destination s'ouvre et se referme par le panneau, sans qu'on lui reprenne ce qu'elle a déjà."""
+    dossier, _, base = monde
+    jeu = FauxTC2(dossier, base, [("Kitchen", 0, [("suif", "5"), VIDE, VIDE, VIDE]),
+                                  ("Storage", 120, [("suif", "40"), VIDE, VIDE, VIDE])])
+    jeu.panneau, jeu.touche_e = True, False
+    m = lancer(monde, jeu, 12, "Kitchen")
+    assert "Tout y est" in m.resultat and ("suif", "40") in jeu.batiments[0][2] and ("suif", "5") in jeu.batiments[0][2]
+
+
+def test_deux_cuisines_cote_a_cote(monde):
+    """On livre dans la première ; le suif de la seconde est pris, celui de la première reste en place."""
+    dossier, _, base = monde
+    jeu = FauxTC2(dossier, base, [("Kitchen", -25, [("suif", "5"), VIDE, VIDE, VIDE]),
+                                  ("Kitchen", 25, [("suif", "40"), VIDE, VIDE, VIDE]), ("Storage", 100, [VIDE] * 4)])
+    jeu.panneau, jeu.touche_e = True, False
+    m = lancer(monde, jeu, 12, "Kitchen")
+    assert m.pris == {"suif": 40} and "Tout y est" in m.resultat
+    assert ("suif", "5") in jeu.batiments[0][2] and ("suif", "40") in jeu.batiments[0][2]
 
 
 def test_va_chercher_dans_le_bon_batiment(monde):

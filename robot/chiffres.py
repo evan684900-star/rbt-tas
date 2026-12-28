@@ -48,6 +48,16 @@ def lire_texte(image):
     return "".join(PERMIS[c - 1] for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1]))
 
 
+def lire_mots(image):
+    """Texte court lu sur un morceau d'image, lettres comprises."""
+    s, entree, _, signes, _ = _modele()
+    largeur = int(np.clip(round(image.width * HAUTEUR / image.height), 16, 960))
+    a = np.asarray(image.convert("RGB").resize((largeur, HAUTEUR), Image.Resampling.BICUBIC), np.float32)
+    a = np.pad(a[..., ::-1] / 127.5 - 1, ((0, 0), (0, max(0, LARGEUR_MINI - largeur)), (0, 0)))
+    choix = s.run(None, {entree: a.transpose(2, 0, 1)[None]})[0][0].argmax(axis=1)
+    return "".join(signes[c] for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1]))
+
+
 def valeur(texte):
     """« 29/150 » donne 29, « 1:30 » donne 90, « 12,500 » donne 12500. None si aucun nombre."""
     t = re.search(r"(\d+):(\d\d)(?!\d)", texte)

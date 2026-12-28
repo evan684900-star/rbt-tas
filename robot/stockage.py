@@ -37,19 +37,28 @@ def trouver_cases(image):
     return max(trouver_blocs(image), key=len, default=[])
 
 
-def trouver_blocs(image):
-    """Groupes de cases voisines visibles à l'écran (stockage, inventaire, barre d'objets…)."""
+def trouver_carres(image, sombre=95):
+    """[(x, y, côté)] : l'intérieur de chaque case à cadre gris-vert du jeu."""
     a = np.asarray(image.convert("RGB")).astype(np.int16)
     haut = a.max(axis=2)
-    cadre = (haut >= 95) & (haut < 175) & (a[..., 1] >= a[..., 0]) & (a[..., 1] >= a[..., 2] + 5)
+    cadre = (haut >= sombre) & (haut < 175) & (a[..., 1] >= a[..., 0]) & (a[..., 1] >= a[..., 2] + 5)
     _, _, infos, _ = cv2.connectedComponentsWithStats((~cadre).astype(np.uint8), connectivity=4)
-    carres = [tuple(int(v) for v in s[:3]) for s in infos[1:]
-              if COTE // 2 <= s[2] <= COTE * 4 and abs(int(s[2]) - int(s[3])) <= 2 and s[4] > 0.8 * s[2] * s[3]]
-    if len(carres) < 4:
-        return []
-    cote = int(np.median([c[2] for c in carres]))
-    pas = cote * PAS / COTE
-    reste, blocs = [c for c in carres if abs(c[2] - cote) <= 1], []
+    return [tuple(int(v) for v in s[:3]) for s in infos[1:]
+            if COTE // 2 <= s[2] <= COTE * 4 and abs(int(s[2]) - int(s[3])) <= 2 and s[4] > 0.8 * s[2] * s[3]]
+
+
+def trouver_blocs(image):
+    """Groupes de cases voisines visibles à l'écran (stockage, inventaire, barre d'objets…)."""
+    carres, sortie = trouver_carres(image), []
+    while len(carres) >= 4:  # une taille de case à la fois : celles du panneau « Interactions » sont plus grandes
+        cote = int(np.median([c[2] for c in carres]))
+        sortie += _regrouper([c for c in carres if abs(c[2] - cote) <= 1], cote)
+        carres = [c for c in carres if abs(c[2] - cote) > 1]
+    return sortie
+
+
+def _regrouper(reste, cote):
+    pas, blocs = cote * PAS / COTE, []
     while reste:
         x0, y0, _ = reste.pop()
         bloc, a_voir = {(0, 0)}, [(0, 0)]

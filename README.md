@@ -99,6 +99,9 @@ l'objet et la quantité. Le robot marche jusqu'aux bâtiments, les ouvre avec `E
 l'objet avec Maj + clic gauche. S'il ne trouve rien, il explore quelques secondes de chaque côté.
 
 - Il prend des **piles entières**, donc parfois plus que demandé.
+- Laisse le panneau **Interactions** du jeu déplié : le robot y lit les bâtiments à portée, même complètement cachés, et les
+  ouvre en cliquant sur leur case. Sans lui, il pointe le bâtiment et appuie sur `E`.
+- De loin, un bâtiment en partie caché est reconnu s'il en reste à peu près la moitié de visible.
 - Il se déplace à plat et saute les petits obstacles : pas d'échelles, pas d'étages.
 - Choisis un bâtiment dans **Rapporte-le** pour qu'il y dépose sa récolte. Sinon, il la garde sur lui.
 - `F8` l'arrête, `F9` te rend la main.
