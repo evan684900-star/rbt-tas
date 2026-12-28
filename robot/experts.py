@@ -20,7 +20,8 @@ def _nom(fichier):
 
 
 def trouver(jeu):
-    return next((f for f in sorted(DOSSIER.glob("*.py")) if _nom(f) == jeu), None)
+    """Le nom du profil doit contenir NOM (« Nétherion - Google Chrome » convient)."""
+    return next((f for f in sorted(DOSSIER.glob("*.py")) if (_nom(f) or "\0").lower() in jeu.lower()), None)
 
 
 def charger(jeu):

@@ -111,7 +111,7 @@ def test_les_corrections_servent_d_exemples():
     t[~humain] = 0
     t[~humain, NOMS.index("ESPACE")] = 1  # bêtises du robot : à ne pas apprendre
     sessions.enregistrer("Jeu", "robot", im, t, h, s, NOMS, np.array([0.5]), None, 15, humain)
-    noms, *_, controle, poids = cerveau.charger_exemples("Jeu")
+    noms, *_, controle, poids, _ = cerveau.charger_exemples("Jeu")
     assert noms == ["DROITE", "GAUCHE"]
     assert not poids[:750].any() and not controle[:750].any()
     assert poids[750:].max() == cerveau.POIDS_CORRECTION
@@ -130,3 +130,27 @@ def test_bot_expert(tmp_path, monkeypatch):
     assert experts.trouver("Autre") is None
     with pytest.raises(ValueError):
         experts.charger("Mon jeu")(None)
+
+
+def test_un_essai_refait_autrement_remplace_le_premier():
+    n = 300
+    im = np.zeros((n, 84, 84), np.uint8)
+    for i in range(n):  # le décor défile 2 fois à l'identique : essai raté, puis essai réussi
+        x = (i % 150) // 2
+        im[i, 40:48, x:x + 8] = 255
+    t = np.zeros((n, 2), np.uint8)
+    t[40:50, 0] = 1    # 1er essai : saute trop tôt
+    t[220:230, 0] = 1  # 2e essai : saute 2 s plus tard dans le même décor
+    e = cerveau.essais_remplaces(im, t, np.ones(n, bool))
+    assert e[42:48].all() and e[72:78].all()       # les deux moments où l'essai 1 diffère
+    assert not e[:35].any() and not e[150:].any()  # le reste sert toujours
+
+
+def test_les_rates_ne_sont_pas_appris():
+    im, t, h, s = fausse_partie()
+    rates = np.arange(len(im)) < 700
+    t[rates] = 0
+    t[rates, NOMS.index("ESPACE")] = 1
+    sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, rates=rates)
+    noms, *_, poids, ecartees = cerveau.charger_exemples("Jeu")
+    assert noms == ["DROITE", "GAUCHE"] and not poids[:700].any() and ecartees == 700

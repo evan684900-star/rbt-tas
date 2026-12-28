@@ -179,13 +179,13 @@ class PageJouer(QWidget):
 
         etapes = QVBoxLayout()
         etapes.setSpacing(10)
-        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus, il t'observe.")
+        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus. F2 si tu te loupes.")
         self.b_voir = bouton("Regarde-moi jouer", self.observer, "principal")
         self.c_apprendre = Carte("2. Il s'entraîne")
         self.infos = texte("", "doux", True)
         self.c_apprendre.corps.addWidget(self.infos)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
-        self.c_jouer = Carte("3. Il joue", "F9 : corrige-le en jouant à sa place. F8 : stop.")
+        self.c_jouer = Carte("3. Il joue", "F9 : montre-lui à sa place. F2 : oups, raté. F8 : stop.")
         self.joueur = QComboBox()
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
         self.c_jouer.corps.addWidget(self.joueur)
@@ -307,11 +307,13 @@ class PageJouer(QWidget):
         elif e.en_pause:
             message = "En pause : clique dans la fenêtre du jeu pour reprendre."
         elif e.mode == "observation":
-            message = "Je te regarde jouer… F8 quand tu as fini."
+            message = "Je te regarde jouer… F2 si tu te loupes, F8 quand tu as fini."
         elif e.main_humaine:
-            message = "Tu as la main, je prends des notes. F9 pour me la rendre."
+            message = "Tu as la main, je prends des notes. F2 si tu te loupes, F9 pour me la rendre."
         else:
             message = "Je joue ! F9 pour me corriger, F8 pour m'arrêter."
+        if e.oups and e.mode in ("observation", "jeu"):
+            message += f" Ratés oubliés : {e.oups:.0f} s."
         self.etat.setText(message)
         changer(self.etat, "erreur", e.erreur)
         for c, m in ((self.c_voir, "observation"), (self.c_apprendre, "apprentissage"), (self.c_jouer, "jeu")):

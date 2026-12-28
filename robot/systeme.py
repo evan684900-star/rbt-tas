@@ -6,7 +6,7 @@ Les deux classes offrent les mêmes méthodes.
 import os
 import sys
 
-from .touches import CLICS, FLECHES, TOUCHE_ARRET, TOUCHE_REPRISE, TOUCHES
+from .touches import CLICS, FLECHES, TOUCHE_ARRET, TOUCHE_OUPS, TOUCHE_REPRISE, TOUCHES
 
 
 class SystemeWindows:
@@ -126,6 +126,9 @@ class SystemeWindows:
     def reprise_enfoncee(self):
         return self._baissee(0x78)  # F9
 
+    def oups_enfoncee(self):
+        return self._baissee(0x71)  # F2
+
     def envoyer(self, nom, bas):
         e = self.Entree()
         if nom in CLICS:
@@ -152,8 +155,8 @@ class SystemeX11:
         self.racine = self.d.screen().root
         self.codes = {n: self.d.keysym_to_keycode(XK.string_to_keysym(t[1]))
                       for n, t in TOUCHES.items() if t[1]}
-        self.code_arret = self.d.keysym_to_keycode(XK.string_to_keysym(TOUCHE_ARRET))
-        self.code_reprise = self.d.keysym_to_keycode(XK.string_to_keysym(TOUCHE_REPRISE))
+        self.code_f = {n: self.d.keysym_to_keycode(XK.string_to_keysym(n))
+                       for n in (TOUCHE_ARRET, TOUCHE_REPRISE, TOUCHE_OUPS)}
 
     def _prop(self, fen, nom):
         p = fen.get_full_property(self.d.intern_atom(nom), self.X.AnyPropertyType)
@@ -204,11 +207,18 @@ class SystemeX11:
         return {n for n in noms if (masque & clics[n] if n in clics
                                     else carte[self.codes[n] // 8] >> self.codes[n] % 8 & 1)}
 
+    def _f(self, nom):
+        c = self.code_f[nom]
+        return bool(self.d.query_keymap()[c // 8] >> c % 8 & 1)
+
     def arret_demande(self):
-        return bool(self.d.query_keymap()[self.code_arret // 8] >> self.code_arret % 8 & 1)
+        return self._f(TOUCHE_ARRET)
 
     def reprise_enfoncee(self):
-        return bool(self.d.query_keymap()[self.code_reprise // 8] >> self.code_reprise % 8 & 1)
+        return self._f(TOUCHE_REPRISE)
+
+    def oups_enfoncee(self):
+        return self._f(TOUCHE_OUPS)
 
     def envoyer(self, nom, bas):
         X = self.X

@@ -8,7 +8,8 @@ from robot import experts, moteur, sessions
 
 class FauxSysteme:
     def __init__(self):
-        self.active, self.f8, self.f9, self.clavier, self.envois = True, False, False, set(), []
+        self.active, self.f8, self.f9, self.f2 = True, False, False, False
+        self.clavier, self.envois = set(), []
 
     def activer(self, f): pass
     def existe(self, f): return True
@@ -16,6 +17,7 @@ class FauxSysteme:
     def est_active(self, f): return self.active
     def arret_demande(self): return self.f8
     def reprise_enfoncee(self): return self.f9
+    def oups_enfoncee(self): return self.f2
     def touches_enfoncees(self, noms): return self.clavier & set(noms)
     def curseur(self): return (5000, 5000)
     def envoyer(self, nom, bas): self.envois.append((nom, bas))
@@ -94,3 +96,21 @@ def test_une_panne_relache_les_touches(jeu, monkeypatch):
     m.jouer_expert(1, "Jeu")
     attendre(lambda: not m.occupe)
     assert m.etat.erreur and "boum" in m.etat.message and not s.tenues()
+
+
+def test_f2_marque_les_dernieres_secondes(jeu):
+    m, s = jeu
+    m.observer(1, "Jeu")
+    attendre(lambda: m.etat.duree > 4)
+    for attendu in (3, 4):  # le 2e appui remonte plus loin : il ne reste rien à garder
+        s.f2 = True
+        attendre(lambda: m.etat.oups >= attendu)
+        s.f2 = False
+        time.sleep(0.2)
+    attendre(lambda: m.etat.duree > 6)
+    s.f8 = True
+    attendre(lambda: not m.occupe)
+    [a] = sessions.lister("Jeu")
+    r = sessions.charger_donnees(a["dossier"])["rates"]
+    assert r[:60].all() and not r[-15:].any()
+    assert a["images_ratees"] == r.sum() and a["images_humaines"] == (~r).sum()

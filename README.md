@@ -21,6 +21,18 @@ Pour l'essayer sans risque, lance le petit jeu fourni dans un terminal ouvert da
 **Pour le rendre vraiment bon :** quand il fait n'importe quoi, appuie sur `F9`, montre-lui la bonne
 façon de faire, rappuie sur `F9`. Puis relance l'entraînement. Il apprend surtout de ces corrections.
 
+### Et si c'est toi qui te loupes ?
+
+Il ne copie pas tes erreurs, tant qu'il peut les reconnaître :
+
+- **`F2` = « oups, raté »** : les 3 dernières secondes ne servent pas de modèle. Rappuie aussitôt pour
+  remonter de 3 secondes de plus. Ça marche aussi pendant « Regarde-moi jouer ».
+- **Tu recommences le passage** : pendant une correction `F9`, si tu repasses au même endroit dans la
+  minute en jouant autrement, il ne garde que ton dernier essai.
+
+Refais donc toujours le passage **en le réussissant** : c'est cet essai-là qu'il copie. Sans `F2` ni
+deuxième essai, il ne peut pas deviner qu'un geste était raté.
+
 La page **Analyses** montre pour chaque partie le rythme, les touches utilisées, les zones animées
 de l'écran, et compare le robot à toi.
 
@@ -34,6 +46,17 @@ de l'écran, et compare le robot à toi.
 
 Un bot expert est un fichier dans `experts/` avec `NOM` (le nom du profil) et `decider(image)`,
 qui renvoie les touches à tenir. Exemple : [`experts/attrape_la_balle.py`](experts/attrape_la_balle.py).
+
+### Le bot expert de Nétherion
+
+[`experts/netherion.py`](experts/netherion.py) joue à [Nétherion](https://netherion.vercel.app) en ne
+regardant que l'écran. Il avance, se bat, se soigne, escalade, rallume les lanternes et passe la grande porte.
+
+1. Ouvre le jeu et mets-le en **plein écran** (`F11`) : les onglets du navigateur fausseraient ses mesures.
+2. Commence une partie et **prends l'épée** : le bot démarre à partir de là.
+3. Dans l'appli, crée un profil dont le nom contient `Nétherion`, puis lance le bot expert.
+
+Il explore un peu au hasard : d'une partie à l'autre, il va plus ou moins loin. Il ne sait pas finir le jeu.
 
 ## À savoir
 

@@ -13,12 +13,12 @@ import numpy as np
 from PIL import Image
 
 from . import experts, sessions
-from .cerveau import PILE, Cerveau, DonneesInsuffisantes, entrainer
+from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
 
-IPS = 15
 TAILLE = 84
+OUPS = 3 * IPS      # F2 efface les 3 dernières secondes
 MAX_MINUTES = 45  # au-delà, la session prendrait trop de mémoire
 
 
@@ -28,6 +28,7 @@ class Etat:
     message: str = ""
     erreur: bool = False
     main_humaine: bool = False  # le joueur a repris la main avec F9
+    oups: float = 0.0           # secondes marquées comme ratées
     en_pause: bool = False      # la fenêtre du jeu n'est pas au premier plan
     duree: float = 0.0
     appuis_minute: float = 0.0
@@ -114,7 +115,8 @@ class Moteur:
 
         c = entrainer(jeu, progres, self._stop.is_set)
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
-                     f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %.")
+                     f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %."
+                     + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else ""))
 
     def _jouer(self, fenetre, jeu):
         cerveau = Cerveau.charger(jeu)
@@ -143,8 +145,8 @@ class Moteur:
         servent ensuite d'exemples, pile là où le robot se trompait.
         """
         e, sys_, capteur = self.etat, creer_systeme(), Capteur()
-        images, touches, temps, segments, certitudes, humain = [], [], [], [], [], []
-        avant, f9_avant = set(), False
+        images, touches, temps, segments, certitudes, humain, rates = [], [], [], [], [], [], []
+        avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
         e.main_humaine = decider is None
         recents = deque()
         tenues, segment, en_cours, ecran = set(), 0, False, None
@@ -158,6 +160,7 @@ class Moteur:
 
         sys_.arret_demande()  # oublie un vieil appui sur F8 ou F9
         sys_.reprise_enfoncee()
+        sys_.oups_enfoncee()
         sys_.activer(fenetre)
         try:
             while not self._stop.is_set():
@@ -184,6 +187,18 @@ class Moteur:
                     e.main_humaine = not e.main_humaine
                     sys_.touches_enfoncees(NOMS)
                 f9_avant = f9
+                f2 = sys_.oups_enfoncee()
+                if f2 and not f2_avant:
+                    # Deux appuis de suite : on remonte 3 secondes plus loin.
+                    fin = len(rates)
+                    if fin - dernier_oups < IPS:
+                        while fin and (rates[fin - 1] or not humain[fin - 1] or fin > dernier_oups):
+                            fin -= 1
+                    for k in range(max(0, fin - OUPS), len(rates)):
+                        rates[k] = humain[k]
+                    dernier_oups = len(rates)
+                    e.oups = sum(rates) / IPS
+                f2_avant = f2
                 reprise = not en_cours
                 if not en_cours:
                     en_cours, e.en_pause = True, False
@@ -219,6 +234,7 @@ class Moteur:
                 images.append(petite)
                 touches.append([n in voulues for n in NOMS])
                 humain.append(e.main_humaine)
+                rates.append(False)
                 temps.append(maintenant - depart)
                 segments.append(segment)
 
@@ -244,7 +260,8 @@ class Moteur:
                 e.derniere_session = str(sessions.enregistrer(
                     jeu, "robot" if decider else "humain", np.stack(images),
                     np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
-                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert))
+                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert,
+                    np.array(rates)))
                 e.message = raison + "Session enregistrée."
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."

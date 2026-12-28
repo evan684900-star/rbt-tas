@@ -39,19 +39,21 @@ def lister_jeux():
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None, expert=False):
+                humain=None, expert=False, rates=None):
     """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier."""
     if humain is None:
         humain = np.full(len(images), auteur == "humain")
+    if rates is None:
+        rates = np.zeros(len(images), bool)
     quand = datetime.now()
     base = dossier_jeu(jeu) / "sessions"
     final = base / f"{quand:%Y-%m-%d_%H-%M-%S}_{auteur}"
     tmp = base / (final.name + ".tmp")
     tmp.mkdir(parents=True)
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
-                        segments=segments, noms=np.array(noms), certitude=certitude, humain=humain)
+                        segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates)
     a = analyses.analyser(images, touches, temps, segments, noms, certitude, ips)
-    a.update(auteur=auteur, expert=expert, images_humaines=int(humain.sum()), date=quand.isoformat(timespec="seconds"))
+    a.update(auteur=auteur, expert=expert, images_humaines=int((humain & ~rates).sum()), images_ratees=int(rates.sum()), date=quand.isoformat(timespec="seconds"))
     (tmp / "analyse.json").write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     if ecran is not None:
         ecran.save(tmp / "ecran.jpg", quality=80)
@@ -69,6 +71,9 @@ def lister(jeu):
             a = json.loads(f.read_text(encoding="utf8"))
         except (OSError, ValueError):
             continue
+        # Sessions enregistrées par une version plus ancienne de l'appli
+        a.setdefault("expert", False)
+        a.setdefault("images_ratees", 0)
         a["dossier"] = str(f.parent)
         resultat.append(a)
     return resultat
@@ -76,7 +81,9 @@ def lister(jeu):
 
 def charger_donnees(dossier):
     with np.load(Path(dossier) / "donnees.npz") as z:
-        return {k: z[k] for k in z.files}
+        d = {k: z[k] for k in z.files}
+    d.setdefault("rates", np.zeros(len(d["images"]), bool))
+    return d
 
 
 def supprimer(dossier):

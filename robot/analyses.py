@@ -109,6 +109,8 @@ def remarques(s, autres):
     if robot and s["images_humaines"]:
         r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
                  "il en tiendra compte au prochain entraînement.")
+    if s["images_ratees"]:
+        r.append(f"Ratés signalés avec F2 : {format_duree(s['images_ratees'] / s['ips'])}, il ne les copiera pas.")
     if not s["touches"]:
         return r + [f"{qui} n'a touché à rien. Contemplatif." if robot else "Tu n'as touché à rien. Contemplatif."]
     t = s["touches"][0]

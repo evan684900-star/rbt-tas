@@ -12,6 +12,7 @@ from .touches import OPPOSEES
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
 LOT, LR = 64, 1e-3
+IPS = 15
 BLOC = 75           # le contrôle se fait sur des blocs de 5 s jamais montrés à l'entraînement
 UN_BLOC_SUR = 6
 MIN_IMAGES = 450    # environ 30 s de jeu
@@ -65,6 +66,27 @@ def _regler_seuils(proba, vrai):
     return np.array(seuils, dtype=np.float32), float(np.mean(notes)) if notes else 0.0
 
 
+def essais_remplaces(images, touches, humain):
+    """Repère les essais que le joueur a refaits autrement pendant une correction.
+
+    S'il revient devant le même écran moins d'une minute après et presse d'autres
+    touches, c'est que la première tentative était ratée : seule la dernière compte.
+    """
+    mini = images.reshape(len(images), 21, 4, 21, 4).mean(axis=(2, 4), dtype=np.float32).reshape(len(images), -1)
+    ecarte = np.zeros(len(images), bool)
+    for i in np.flatnonzero(humain):
+        debut, fin = i + 2 * IPS, min(len(images), i + 60 * IPS)
+        if debut >= fin:
+            continue
+        ecart = np.abs(mini[debut:fin] - mini[i])
+        pareil = (ecart.max(axis=1) < 25) & (ecart.mean(axis=1) < 3) & humain[debut:fin]
+        if pareil.any():
+            # Dernier passage au même endroit, à quelques images près
+            j = debut + np.flatnonzero(pareil)[-1]
+            ecarte[i] = not (touches[max(debut, j - 2): j + 3] == touches[i]).all(axis=1).any()
+    return ecarte
+
+
 def charger_exemples(jeu):
     utiles = [s for s in sessions.lister(jeu) if s["images_humaines"]]
     if not utiles:
@@ -74,19 +96,26 @@ def charger_exemples(jeu):
     compte = {}
     for d in donnees:
         t = d["touches"] > 0
-        appuis = t & ~np.vstack([np.zeros_like(t[:1]), t[:-1]]) & d["humain"][:, None]
+        appuis = t & ~np.vstack([np.zeros_like(t[:1]), t[:-1]]) & (d["humain"] & ~d["rates"])[:, None]
         for nom, c in zip(d["noms"].tolist(), appuis.sum(axis=0)):
             compte[nom] = compte.get(nom, 0) + int(c)
     noms = sorted(n for n, c in compte.items() if c >= MIN_APPUIS)
-    if sum(d["humain"].sum() for d in donnees) < MIN_IMAGES:
+    if sum((d["humain"] & ~d["rates"]).sum() for d in donnees) < MIN_IMAGES:
         raise DonneesInsuffisantes("C'est trop court : joue au moins 30 secondes (10 minutes, c'est mieux).")
     if not noms:
         raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue au clavier dans la fenêtre du jeu.")
 
     images, touches, piles, controle, poids = [], [], [], [], []
+    ecartees = 0
     base = 0
     for d in donnees:
-        n, humain = len(d["images"]), d["humain"]
+        n, complete = len(d["images"]), d["humain"].all()
+        humain = d["humain"] & ~d["rates"]
+        if not complete:
+            refaits = essais_remplaces(d["images"], d["touches"], humain)
+            humain &= ~refaits
+            ecartees += int(refaits.sum())
+        ecartees += int(d["rates"].sum())
         colonnes = d["noms"].tolist()
         y = d["touches"][:, [colonnes.index(nom) for nom in noms]]
         c = (np.arange(n) // BLOC) % UN_BLOC_SUR == UN_BLOC_SUR // 2
@@ -98,10 +127,10 @@ def charger_exemples(jeu):
         # Aucune image de contrôle, même dans la pile. Les corrections comptent plus :
         # elles sont rares et montrent quoi faire là où le robot se trompe.
         utile = ~c & ~c[p].any(axis=1) & humain
-        poids.append(utile * (1.0 if humain.all() else POIDS_CORRECTION))
+        poids.append(utile * (1.0 if complete else POIDS_CORRECTION))
         base += n
     return (noms, np.concatenate(images), np.concatenate(touches), np.concatenate(piles),
-            np.concatenate(controle), np.concatenate(poids))
+            np.concatenate(controle), np.concatenate(poids), ecartees)
 
 
 class Cerveau:
@@ -162,7 +191,7 @@ def _varier(x, marge=3):
 
 def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
     """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
-    noms, images, touches, piles, controle, poids = charger_exemples(jeu)
+    noms, images, touches, piles, controle, poids, ecartees = charger_exemples(jeu)
     i_app, i_ctl = np.flatnonzero(poids), np.flatnonzero(controle)
     tirage = poids[i_app] / poids[i_app].sum()
     ancien = Cerveau.charger(jeu)
@@ -201,5 +230,6 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]])
                                 for d in range(0, len(i_ctl), 256)])
         cerveau.seuils, cerveau.fidelite = _regler_seuils(proba, touches[i_ctl] > 0)
+    cerveau.ecartees = ecartees
     cerveau.sauver(jeu)
     return cerveau
