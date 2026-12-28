@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, experts, garde, infos, maj, missions, objets, recettes, sessions, stockage
+from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, recettes, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -644,6 +644,68 @@ class DialogueConsignes(QDialog):
         super().accept()
 
 
+class DialogueManette(QDialog):
+    """Quelle touche du clavier fait la même chose que chaque bouton de la manette."""
+
+    def __init__(self, parent, jeu):
+        super().__init__(parent)
+        self.setWindowTitle("Ma manette")
+        self.resize(660, 620)
+        self.jeu, self.pad, self.choix, self.noms = jeu, manette.Manette(), {}, {}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Ma manette", "soustitre"))
+        v.addWidget(texte("Moi, je joue au clavier. Dis-moi quelle touche du jeu fait la même chose que chaque bouton : quand tu me "
+                          "montreras une partie à la manette, je noterai ces touches. Appuie sur un bouton pour le repérer. "
+                          "Je ne lis pas le stick droit.", "doux", True))
+        self.vue = texte("", "", True)
+        v.addWidget(self.vue)
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(6)
+        traduction, moitie = manette.charger(jeu), (len(manette.COMMANDES) + 1) // 2
+        for k, (nom, (titre, _)) in enumerate(manette.COMMANDES.items()):
+            c = QComboBox()
+            c.addItem("Rien", None)
+            for t in NOMS:
+                c.addItem(etiquette(t), t)
+            c.setCurrentIndex(max(0, c.findData(traduction[nom])))
+            self.noms[nom], self.choix[nom] = texte(titre), c
+            g.addWidget(self.noms[nom], k % moitie, 2 * (k // moitie))
+            g.addWidget(c, k % moitie, 2 * (k // moitie) + 1)
+        g.setColumnStretch(1, 1)
+        g.setColumnStretch(3, 1)
+        v.addLayout(g)
+        v.addStretch()
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        ligne.addWidget(bouton("Enregistrer", self.accept, "principal"))
+        v.addLayout(ligne)
+        self.minuteur = QTimer(self)
+        self.minuteur.timeout.connect(self.regarder)
+        self.minuteur.start(60)
+        self.regarder()
+
+    def regarder(self):
+        tenues = self.pad.tenues()
+        if self.pad.prise is None:
+            self.vue.setText("Je ne vois aucune manette. Branche-la : Windows doit la reconnaître comme une manette Xbox.")
+        elif tenues:
+            self.vue.setText("Tu appuies sur : " + ", ".join(manette.COMMANDES[n][0] for n in manette.COMMANDES if n in tenues))
+        else:
+            self.vue.setText("Je vois ta manette. Appuie sur un bouton !")
+        for nom, w in self.noms.items():
+            f = w.font()
+            f.setBold(nom in (tenues or ()))
+            w.setFont(f)
+
+    def accept(self):
+        manette.sauver(self.jeu, {n: c.currentData() for n, c in self.choix.items()})
+        super().accept()
+
+
 class DialogueRecette(QDialog):
     """« Prépare telle recette dans tel bâtiment » : le robot rapporte tous les ingrédients."""
 
@@ -796,6 +858,8 @@ class PageJouer(QWidget):
         ligne.addWidget(self.b_zones)
         self.b_consignes = bouton("Mes consignes", self.ecrire_consignes)
         ligne.addWidget(self.b_consignes)
+        self.b_manette = bouton("Ma manette", self.regler_manette)
+        ligne.addWidget(self.b_manette)
         self.b_garde = bouton("Régler la garde", self.regler_garde)
         ligne.addWidget(self.b_garde)
         self.b_stock = bouton("Lire un stockage (TC2)", self.lire_stockage)
@@ -939,6 +1003,7 @@ class PageJouer(QWidget):
         self.b_zones.setEnabled(libre and fen and jeu)
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_consignes.setEnabled(libre and jeu)
+        self.b_manette.setEnabled(libre and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
         self.b_mission.setEnabled(libre and fen and jeu)
         self.b_recette.setEnabled(libre and fen and jeu)
@@ -954,6 +1019,9 @@ class PageJouer(QWidget):
 
     def ecrire_consignes(self):
         DialogueConsignes(self.window(), self.nom_jeu()).exec()
+
+    def regler_manette(self):
+        DialogueManette(self.window(), self.nom_jeu()).exec()
 
     def regler_garde(self):
         self._photographier(500, self._choisir_garde)

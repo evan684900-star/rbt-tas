@@ -67,6 +67,18 @@ Il surveille un endroit pendant que tu es absent, et tire sur les monstres que t
 
 Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
 
+### Jouer à la manette
+
+Le robot joue toujours au clavier et à la souris, mais il peut apprendre d'une partie à la manette :
+
+1. Branche la manette et clique sur **Ma manette**. Appuie sur un bouton pour vérifier que l'appli la voit.
+2. Choisis, pour chaque bouton, la touche du clavier qui fait la même chose **dans ce jeu**, puis **Enregistrer**.
+3. Montre-lui une nouvelle partie avec **Regarde-moi jouer**.
+
+- Le jeu doit pouvoir se jouer au clavier.
+- Il lui faut une manette Xbox, ou une autre que Windows voit comme une manette Xbox. Le stick droit n'est pas lu.
+- Une partie à la manette enregistrée avant ce réglage ne contient aucun bouton : elle est ignorée à l'entraînement.
+
 ### Lui écrire des consignes
 
 Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre tout de suite ce que le robot a compris.
@@ -142,7 +154,7 @@ parfois la grande porte. Il ne sait pas finir le jeu.
 
 - **Jeux solo uniquement.** En ligne, c'est de la triche et tu risques le bannissement.
 - Il gère le clavier (flèches, lettres, chiffres, Espace, Entrée, Maj, Ctrl, Tab), la souris et ses deux clics.
-  Pas la molette, pas la manette, ni les jeux en vue subjective, où le curseur est caché.
+  Il apprend aussi d'une manette Xbox, traduite en touches. Pas la molette, ni les jeux en vue subjective, où le curseur est caché.
 - Pour viser, il voit l'écran en tout petit : il vise bien les grosses cibles, moins les détails.
   Il se repère surtout à ce qui bouge : si toute l'image défile, il vise moins bien.
 - La fenêtre du jeu doit rester visible : il regarde l'écran, comme toi.

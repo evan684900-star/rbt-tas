@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import consignes, experts, garde, infos, sessions
+from . import consignes, experts, garde, infos, manette, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -204,6 +204,7 @@ class Moteur:
         servent ensuite d'exemples, pile là où le robot se trompait.
         """
         e, sys_, capteur = self.etat, creer_systeme(), Capteur()
+        pad, traduction, pad_vu = manette.Manette(), manette.charger(jeu), False
         images, touches, temps, segments, certitudes, humain, rates, souris = [], [], [], [], [], [], [], []
         lecteur, zone_vie, lectures, film, vues = None, None, [], deque(maxlen=IPS), []
         avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
@@ -297,6 +298,9 @@ class Moteur:
                     voulues = sys_.touches_enfoncees(NOMS)
                     if voulues & CLICS and not self._curseur_dans(sys_, zone):
                         voulues -= CLICS
+                    boutons = pad.tenues()
+                    pad_vu |= bool(boutons)
+                    voulues |= manette.traduire(boutons, traduction)
 
                 lectures.append([np.nan if v is None else v for v in lues.values()])
                 if zone_vie:
@@ -345,6 +349,10 @@ class Moteur:
                     bool(zone_vie) and zone_vie.type == "nombre",
                     list(zip(lecteur.zones, np.array(lectures, np.float32).T)), souris, en_garde))
                 e.message = raison + "Session enregistrée."
+                if not decider and not np.any(touches):
+                    e.message += (" Mais aucun bouton de ta manette ne correspond à une touche : règle ça dans « Ma manette »."
+                                  if pad_vu else " Mais je n'ai vu aucune touche, elle ne m'apprendra rien. Tu jouais à la "
+                                                 "manette ? Vérifie dans « Ma manette » que je la vois.")
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."
 

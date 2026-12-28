@@ -185,9 +185,13 @@ def essais_remplaces(images, touches, humain):
 
 
 def charger_exemples(jeu):
-    utiles = [s for s in sessions.lister(jeu) if s["images_humaines"]]
+    toutes = [s for s in sessions.lister(jeu) if s["images_humaines"]]
+    # Une démonstration sans aucune touche (jouée avec une manette que je ne voyais pas) apprendrait à ne rien faire.
+    utiles = [s for s in toutes if s["auteur"] != "humain" or any(t["appuis"] for t in s["touches"])]
     if not utiles:
-        raise DonneesInsuffisantes("Montre-moi d'abord comment on joue !")
+        raise DonneesInsuffisantes("Je n'ai vu aucune touche dans tes parties. Si tu joues à la manette, règle-la dans "
+                                   "« Ma manette », puis montre-moi une nouvelle partie." if toutes else
+                                   "Montre-moi d'abord comment on joue !")
     donnees = [sessions.charger_donnees(s["dossier"]) for s in utiles]
 
     compte = {}
@@ -201,7 +205,8 @@ def charger_exemples(jeu):
         raise DonneesInsuffisantes("C'est trop court : il me faut au moins 30 secondes sans coup reçu "
                                    "(10 minutes, c'est mieux).")
     if not noms:
-        raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue au clavier dans la fenêtre du jeu.")
+        raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue dans la fenêtre du jeu, au clavier ou avec une "
+                                   "manette réglée dans « Ma manette ».")
 
     images, touches, piles, controle, poids, lues, souris = [], [], [], [], [], [], []
     noms_infos = infos.noms_utiles(jeu)
