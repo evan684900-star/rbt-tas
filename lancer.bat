@@ -19,7 +19,7 @@ for %%V in (3.13 3.12 3.14 3.11) do (
   if not defined PY py -%%V -c "" >nul 2>&1 && set PY=py -%%V
 )
 if not defined PY (
-  echo Python est introuvable. Installe Python 3.13 depuis https://www.python.org/downloads/
+  echo Il me faut Python 3.13, meme si tu as deja une version plus recente : https://www.python.org/downloads/
   echo puis relance ce fichier.
   pause
   exit /b 1
