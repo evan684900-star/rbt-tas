@@ -105,7 +105,7 @@ def remarques(s, autres):
     """Quelques phrases tirées des chiffres. `autres` : sessions de l'autre joueur (humain/robot)."""
     r = []
     robot = s["auteur"] == "robot"
-    qui = "Le robot" if robot else "Tu"
+    qui = "Le bot expert" if s["expert"] else "Le robot"
     if robot and s["images_humaines"]:
         r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
                  "il en tiendra compte au prochain entraînement.")
@@ -128,6 +128,6 @@ def remarques(s, autres):
     if autres:
         v = ressemblance(profil([s]), profil(autres))
         if v is not None:
-            r.append(f"{'Le robot répartit ses touches comme toi' if robot else 'Répartition des touches proche du robot'}"
+            r.append(f"{f'{qui} répartit ses touches comme toi' if robot else 'Répartition des touches proche du robot'}"
                      f" à {v} %.")
     return r

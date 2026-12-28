@@ -41,6 +41,7 @@ QPushButton#principal:hover { background: #2370cd; }
 QPushButton#principal:disabled { background: #1c1c1c; border-color: #262626; color: #6b6b6b; }
 QPushButton#stop { background: #b52f30; border-color: #b52f30; font-weight: 600; }
 QPushButton#stop:hover { background: #dc3c3d; }
+QPushButton#stop:disabled { background: #1c1c1c; border-color: #262626; color: #6b6b6b; }
 QPushButton#nav { text-align: left; background: transparent; border: 0; padding: 10px 14px; font-size: 14px; }
 QPushButton#nav:hover { background: #1f1f1f; }
 QPushButton#nav:checked { background: #262626; font-weight: 600; }
@@ -69,6 +70,10 @@ def texte(contenu="", nom="", retour=False):
     t.setWordWrap(retour)
     t.setTextFormat(Qt.TextFormat.PlainText)
     return t
+
+
+def qui(s):
+    return "Bot expert" if s["expert"] else NOM[s["auteur"]]
 
 
 def bouton(contenu, action, nom=""):
@@ -174,13 +179,13 @@ class PageJouer(QWidget):
 
         etapes = QVBoxLayout()
         etapes.setSpacing(10)
-        self.c_voir = Carte("1. Montre-lui", "Joue normalement, 10 minutes ou plus. Il regarde l'écran et tes touches.")
+        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus, il t'observe.")
         self.b_voir = bouton("Regarde-moi jouer", self.observer, "principal")
-        self.c_apprendre = Carte("2. Il s'entraîne", "Il étudie toutes tes parties sur ce jeu.")
+        self.c_apprendre = Carte("2. Il s'entraîne")
         self.infos = texte("", "doux", True)
         self.c_apprendre.corps.addWidget(self.infos)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
-        self.c_jouer = Carte("3. Il joue", "F9 : reprends la main pour lui montrer une erreur, puis F9 pour la lui rendre. F8 : stop.")
+        self.c_jouer = Carte("3. Il joue", "F9 : corrige-le en jouant à sa place. F8 : stop.")
         self.joueur = QComboBox()
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
         self.c_jouer.corps.addWidget(self.joueur)
@@ -374,10 +379,10 @@ class PageAnalyses(QWidget):
 
         rythme = Carte("Rythme de jeu", "Appuis par minute au fil de la session")
         self.g_appuis = Chronologie("appuis par minute")
-        rythme.corps.addWidget(self.g_appuis)
-        action = Carte("Action à l'écran", "Part de l'image qui change d'un instant à l'autre, en %")
+        rythme.corps.addWidget(self.g_appuis, 1)
+        action = Carte("Action à l'écran", "Quantité de changement dans l'image, en %")
         self.g_mouvement = Chronologie("% de changement", 1)
-        action.corps.addWidget(self.g_mouvement)
+        action.corps.addWidget(self.g_mouvement, 1)
         ligne = QHBoxLayout()
         ligne.setSpacing(14)
         ligne.addWidget(rythme, 1)
@@ -439,7 +444,7 @@ class PageAnalyses(QWidget):
         self.liste.clear()
         for s in self.toutes:
             quand = datetime.fromisoformat(s["date"])
-            i = QListWidgetItem(f"{NOM[s['auteur']]}, {format_duree(s['duree'])}\n{quand:%d/%m/%Y à %H:%M}")
+            i = QListWidgetItem(f"{qui(s)}, {format_duree(s['duree'])}\n{quand:%d/%m/%Y à %H:%M}")
             i.setSizeHint(QSize(0, 54))
             self.liste.addItem(i)
         self.liste.blockSignals(False)
@@ -455,9 +460,9 @@ class PageAnalyses(QWidget):
         s = self.courante = self.toutes[rang]
         auteur = s["auteur"]
         autre = "robot" if auteur == "humain" else "humain"
-        autres = [a for a in self.toutes if a["auteur"] == autre]
+        autres = [a for a in self.toutes if a["auteur"] == autre and not a["expert"]]
         quand = datetime.fromisoformat(s["date"])
-        self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
+        self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Partie du bot expert' if s['expert'] else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
         self.t["duree"].valeur.setText(format_duree(s["duree"]))
         self.t["appuis"].valeur.setText(nombre(s["appuis_minute"]))
         self.t["actif"].valeur.setText(f"{nombre(s['temps_actif'])} %")

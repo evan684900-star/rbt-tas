@@ -39,7 +39,7 @@ def lister_jeux():
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None):
+                humain=None, expert=False):
     """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier."""
     if humain is None:
         humain = np.full(len(images), auteur == "humain")
@@ -51,7 +51,7 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
                         segments=segments, noms=np.array(noms), certitude=certitude, humain=humain)
     a = analyses.analyser(images, touches, temps, segments, noms, certitude, ips)
-    a.update(auteur=auteur, images_humaines=int(humain.sum()), date=quand.isoformat(timespec="seconds"))
+    a.update(auteur=auteur, expert=expert, images_humaines=int(humain.sum()), date=quand.isoformat(timespec="seconds"))
     (tmp / "analyse.json").write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     if ecran is not None:
         ecran.save(tmp / "ecran.jpg", quality=80)

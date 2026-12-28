@@ -134,9 +134,9 @@ class Moteur:
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
-        self._boucle(fenetre, jeu, lambda image, petite, reprise: (expert(np.asarray(image)), None))
+        self._boucle(fenetre, jeu, lambda image, petite, reprise: (expert(np.asarray(image)), None), True)
 
-    def _boucle(self, fenetre, jeu, decider):
+    def _boucle(self, fenetre, jeu, decider, expert=False):
         """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.
 
         En jeu, F9 rend la main au joueur puis la reprend : ses corrections
@@ -244,7 +244,7 @@ class Moteur:
                 e.derniere_session = str(sessions.enregistrer(
                     jeu, "robot" if decider else "humain", np.stack(images),
                     np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
-                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain)))
+                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert))
                 e.message = raison + "Session enregistrée."
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."
