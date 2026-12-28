@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, garde, infos, maj, missions, objets, sessions, stockage
+from . import analyses, experts, garde, infos, maj, missions, objets, recettes, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -550,10 +550,10 @@ class DialogueStockage(QDialog):
 class DialogueMission(QDialog):
     """« Va me chercher tant de tel objet. »"""
 
-    def __init__(self, parent, catalogue):
+    def __init__(self, parent, catalogue, batiments=()):
         super().__init__(parent)
         self.setWindowTitle("Va chercher")
-        self.resize(460, 440)
+        self.resize(560, 460)
         self.catalogue = catalogue
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
@@ -575,6 +575,11 @@ class DialogueMission(QDialog):
         self.combien.setRange(1, 9999)
         self.combien.setValue(12)
         ligne.addWidget(self.combien)
+        self.ou = QComboBox()
+        self.ou.addItem("Garde-le sur toi", None)
+        for nom, francais in batiments:
+            self.ou.addItem(f"Rapporte-le : {francais}", nom)
+        ligne.addWidget(self.ou)
         ligne.addStretch()
         ligne.addWidget(bouton("Annuler", self.reject))
         self.ok = bouton("Vas-y !", self.accept, "principal")
@@ -596,6 +601,108 @@ class DialogueMission(QDialog):
 
     def choix(self):
         return self.liste.currentItem().data(Qt.ItemDataRole.UserRole), self.combien.value()
+
+    def destination(self):
+        return self.ou.currentData()
+
+
+class DialogueRecette(QDialog):
+    """« Prépare telle recette dans tel bâtiment » : le robot rapporte tous les ingrédients."""
+
+    def __init__(self, parent, catalogue, livre, batiments):
+        super().__init__(parent)
+        self.setWindowTitle("Préparer une recette")
+        self.resize(620, 620)
+        self.catalogue, self.livre, self.batiments, self.recette, self.variantes = catalogue, livre, batiments, None, []
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Préparer une recette", "soustitre"))
+        v.addWidget(texte("Je regarde ce qu'il y a déjà dans le bâtiment, je vais chercher ce qui manque et je rapporte tout. "
+                          "Tu lances ensuite la fabrication toi-même. Place ton personnage à côté d'un stockage, fenêtres "
+                          "du jeu fermées et arme rangée, dans un endroit sans danger. F8 m'arrête.", "doux", True))
+        self.cherche = QLineEdit()
+        self.cherche.setObjectName("cherche")
+        self.cherche.setPlaceholderText("Quelle recette ?")
+        self.cherche.textChanged.connect(lambda _: self.lister())
+        v.addWidget(self.cherche)
+        self.liste = QListWidget()
+        self.liste.currentRowChanged.connect(lambda _: self.montrer())
+        v.addWidget(self.liste, 1)
+        self.choix_variantes = QVBoxLayout()
+        v.addLayout(self.choix_variantes)
+        self.resume = texte("", "doux", True)
+        v.addWidget(self.resume)
+        ligne = QHBoxLayout()
+        ligne.addWidget(texte("Combien de fois ?", "doux"))
+        self.fois = QSpinBox()
+        self.fois.setRange(1, 999)
+        self.fois.valueChanged.connect(lambda _: self.resumer())
+        ligne.addWidget(self.fois)
+        self.ou = QComboBox()
+        ligne.addWidget(self.ou, 1)
+        ligne.addWidget(bouton("Annuler", self.reject))
+        self.ok = bouton("Vas-y !", self.accept, "principal")
+        ligne.addWidget(self.ok)
+        v.addLayout(ligne)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        self.lister()
+
+    def lister(self):
+        self.liste.clear()
+        t = self.cherche.text().strip()
+        trouvees = self.livre.nommees(t)
+        noms = [r.nom for r in trouvees]
+        for r in trouvees:
+            # Deux recettes du même nom : leurs variantes les distinguent.
+            detail = ", ".join(e.options[0].nom for e in r.etapes if e.options[0].nom)
+            i = QListWidgetItem(f"{r.nom} ({detail})" if detail and noms.count(r.nom) > 1 else r.nom)
+            i.setData(Qt.ItemDataRole.UserRole, r)
+            self.liste.addItem(i)
+        self.liste.setCurrentRow(0 if t and self.liste.count() else -1)
+        self.montrer()
+
+    def montrer(self):
+        i = self.liste.currentItem()
+        self.recette = i.data(Qt.ItemDataRole.UserRole) if i else None
+        while self.choix_variantes.count():
+            ancien = self.choix_variantes.takeAt(0).widget()
+            ancien.hide()
+            ancien.deleteLater()
+        self.variantes = []
+        for e in self.recette.etapes if self.recette else []:
+            c = QComboBox()
+            for o in e.options:
+                c.addItem(f"{e.nom} : {o.nom}" if o.nom else e.nom)
+            c.currentIndexChanged.connect(lambda _: self.resumer())
+            c.setVisible(len(e.options) > 1)
+            self.variantes.append(c)
+            self.choix_variantes.addWidget(c)
+        self.ou.clear()
+        # Les bâtiments faits pour cette recette d'abord.
+        for nom, francais in sorted(self.batiments, key=lambda b: not (self.recette and self.livre.convient(self.recette, b[0]))):
+            self.ou.addItem(francais, nom)
+        self.resumer()
+
+    def resumer(self):
+        besoins, inconnus = self.besoins()
+        t = ", ".join(f"{n} {o.nom}" for o, n in besoins)
+        if inconnus:
+            t += f". À apporter toi-même : {', '.join(inconnus)}"
+        self.resume.setText(f"Il faut : {t}." if t else "")
+        self.ok.setEnabled(bool(besoins) and self.ou.count() > 0)
+
+    def besoins(self):
+        """([(objet, quantité)], [ce que je ne sais pas reconnaître])"""
+        if self.recette is None:
+            return [], []
+        voulu, autres = self.recette.besoins([c.currentIndex() for c in self.variantes], self.fois.value())
+        connus = self.catalogue.objets
+        return [(connus[c], n) for c, n in voulu.items() if c in connus], autres + [c for c in voulu if c not in connus]
+
+    def destination(self):
+        return self.ou.currentData()
 
 
 class Ecran(QLabel):
@@ -652,9 +759,13 @@ class PageJouer(QWidget):
         self.b_garde = bouton("Régler la garde", self.regler_garde)
         ligne.addWidget(self.b_garde)
         self.b_stock = bouton("Lire un stockage (TC2)", self.lire_stockage)
-        ligne.addWidget(self.b_stock)
+        choix.corps.addLayout(ligne)
         self.b_mission = bouton("Va chercher (TC2)", self.va_chercher)
-        ligne.addWidget(self.b_mission)
+        self.b_recette = bouton("Préparer une recette (TC2)", self.preparer_recette)
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        for b in (self.b_stock, self.b_mission, self.b_recette):
+            ligne.addWidget(b)
         choix.corps.addLayout(ligne)
         v.addWidget(choix)
 
@@ -789,6 +900,7 @@ class PageJouer(QWidget):
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
         self.b_mission.setEnabled(libre and fen and jeu)
+        self.b_recette.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -819,18 +931,31 @@ class PageJouer(QWidget):
             dossier = Path(choix)
         self.lecteur_stock = stockage.Lecteur(objets.Catalogue(dossier))
         self.reperage = missions.Reperage(dossier)
+        self.livre = recettes.Livre(dossier)
+        # Seuls les bâtiments que je sais reconnaître à l'écran peuvent servir de destination.
+        self.batiments = sorted({(s[0], self.livre.traduire(s[0])) for s in self.reperage.sprites}, key=lambda b: b[1].lower())
         return True
 
     def va_chercher(self):
         if not self._preparer_tc2():
             return
-        d = DialogueMission(self.window(), self.lecteur_stock.catalogue)
+        d = DialogueMission(self.window(), self.lecteur_stock.catalogue, self.batiments)
         if d.exec():
-            self.reperage.zoom = None  # la caméra a pu bouger depuis la dernière fois
-            objet, combien = d.choix()
-            self.moteur.chercher(self.fenetres.currentData(), self.nom_jeu(), missions.Mission(
-                self.reperage, self.lecteur_stock, objet, combien, missions.touches_marche(self.nom_jeu())))
-            self.boutons()
+            self._partir([d.choix()], d.destination())
+
+    def preparer_recette(self):
+        if not self._preparer_tc2():
+            return
+        d = DialogueRecette(self.window(), self.lecteur_stock.catalogue, self.livre, self.batiments)
+        if d.exec():
+            self._partir(d.besoins()[0], d.destination())
+
+    def _partir(self, besoins, destination):
+        self.reperage.zoom = None  # la caméra a pu bouger depuis la dernière fois
+        self.moteur.chercher(self.fenetres.currentData(), self.nom_jeu(), missions.Mission(
+            self.reperage, self.lecteur_stock, besoins, missions.touches_marche(self.nom_jeu()), destination,
+            self.livre.traduire(destination) if destination else None))
+        self.boutons()
 
     def lire_stockage(self):
         if not self._preparer_tc2():

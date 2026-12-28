@@ -1,7 +1,8 @@
 """« Va me chercher 12 mottes de gras » dans Territory Control 2, rien qu'en regardant l'écran.
 
 Le robot repère les bâtiments grâce aux images du jeu installé, marche jusqu'au plus proche, l'ouvre,
-lit son contenu (stockage.py), prend l'objet s'il y est, et passe sinon au suivant.
+lit son contenu (stockage.py), prend tout ce qu'il cherche s'il y est, et passe sinon au suivant.
+Avec une destination, il regarde d'abord ce qui s'y trouve déjà, puis y rapporte le reste.
 """
 import re
 from dataclasses import dataclass
@@ -137,18 +138,30 @@ def touches_marche(jeu):
 
 
 class Mission:
-    """Décide à chaque image : renvoie (touches, None, visée). `resultat` est rempli à la fin."""
+    """Décide à chaque image : renvoie (touches, None, visée). `resultat` est rempli à la fin.
 
-    def __init__(self, reperage, lecteur, objet, quantite, marche=("Q", "D")):
-        self.reperage, self.lecteur, self.objet, self.quantite = reperage, lecteur, objet, quantite
+    `besoins` : [(objet, quantité)]. `destination` : nom du bâtiment où tout rapporter, ou None.
+    """
+
+    def __init__(self, reperage, lecteur, besoins, marche=("Q", "D"), destination=None, nom_destination=None):
+        self.reperage, self.lecteur = reperage, lecteur
+        self.objets = {o.cle: o for o, _ in besoins}
+        self.voulu = {o.cle: float(n) for o, n in besoins}
+        self.pris = dict.fromkeys(self.voulu, 0.0)
+        self.sur_place = dict.fromkeys(self.voulu, 0.0)  # déjà dans le bâtiment de destination
+        self.depose = dict.fromkeys(self.voulu, 0.0)
+        self.echecs = set()       # objets vus, mais que le jeu n'a pas voulu donner
         self.gauche, self.droite = marche
+        self.destination, self.nom_destination = destination, nom_destination or destination
+        self.arrivee = None       # le bâtiment de destination, une fois visité
+        self.livraison = False
         self.batiments, self.decalage = [], None
-        self.pris, self.resultat, self.dit = 0.0, None, "Je cherche les bâtiments autour de toi."
+        self.sens, self.vitesse, self.precedente = 0, 3.0, None
+        self.resultat, self.dit = None, "Je cherche les bâtiments autour de toi."
         self.etape, self.depuis, self.cible = self._aller, 0, None
         self.essais = 0
         self.vus_ici = None
         self.balade = 0
-        self.vus = 0.0  # quantité lue dans les stockages, prise ou non
 
     # --- outils ---
     def _passer(self, etape):
@@ -156,20 +169,43 @@ class Mission:
 
     def pause(self):
         """Le joueur a repris la main : on repartira de l'endroit où il laisse le personnage."""
-        self.cible = None
+        self.cible, self.livraison, self.precedente, self.sens = None, False, None, 0
         self._passer(self._aller)
 
     def _finir(self, message):
         self.resultat = message
         return set(), None, None
 
+    def manque(self):
+        """{clé: quantité encore à trouver}"""
+        restes = {c: round(n - self.pris[c] - self.sur_place[c], 2) for c, n in self.voulu.items()}
+        return {c: n for c, n in restes.items() if n > 0}
+
+    def _liste(self, quantites):
+        return ", ".join(f"{n:g} « {self.objets[c].nom} »" for c, n in quantites.items() if n > 0)
+
+    def _glisse(self, image):
+        """De combien la caméra a glissé depuis la dernière image, d'après le sol (le ciel et le bas de l'écran trompent)."""
+        zoom = self.reperage.zoom
+        bas = image.crop((0, int(image.height * 0.5), image.width, int(image.height * 0.8))).convert("L")
+        a = cv2.resize(np.asarray(bas).astype(np.float32), (max(8, round(bas.width / zoom)), max(8, round(bas.height / zoom))),
+                       interpolation=cv2.INTER_AREA)
+        avant, self.precedente = self.precedente, a
+        if avant is None or avant.shape != a.shape:
+            return np.zeros(2)
+        (dx, dy), sur = cv2.phaseCorrelate(avant, a, cv2.createHanningWindow(a.shape[::-1], cv2.CV_32F))
+        if sur > 0.15 and abs(dx) < 60 and abs(dy) < 30:
+            if self.sens and -dx * self.sens > 0.5:
+                self.vitesse = 0.8 * self.vitesse + 0.2 * abs(dx)
+            return np.array([-dx, -dy])
+        return np.array([self.sens * self.vitesse, 0.0])  # sol uni : on compte les pas
+
     def _suivre(self, image):
         """Met à jour la carte des bâtiments. Renvoie l'écran en pixels de sprite (largeur, hauteur)."""
         l, h = image.width / self.reperage.zoom, image.height / self.reperage.zoom
         vus = [(nom, x * l, y * h, w) for nom, x, y, w in self.reperage.chercher(image)]
-        if self.decalage is None:
-            self.decalage = np.zeros(2)
-        # De combien la caméra a-t-elle glissé ? Le décalage qui explique le mieux ce qu'on revoit.
+        self.decalage = (np.zeros(2) if self.decalage is None else self.decalage) + self._glisse(image)
+        # On recale sur les bâtiments connus : le décalage qui explique le mieux ce qu'on revoit.
         candidats = [np.array([b.x - x, b.y - y]) for nom, x, y, _ in vus for b in self.batiments if b.nom == nom]
         candidats = [c for c in candidats if np.hypot(*(c - self.decalage)) < 60]
         if candidats:
@@ -193,7 +229,38 @@ class Mission:
         self.depuis += 1
         if self.reperage.zoom is None and not self.reperage.calibrer(image):
             return self._finir("Je ne vois aucun stockage à l'écran. Place-toi à côté d'un stockage, puis relance-moi.")
-        return self.etape(image)
+        touches, certitude, vise = self.etape(image)
+        self.sens = (self.droite in touches) - (self.gauche in touches)
+        return touches, certitude, vise
+
+    def _choisir(self, ici):
+        """Le prochain bâtiment où aller, ou None s'il faut explorer ou s'arrêter."""
+        a_voir = [b for b in self.batiments if not b.visite]
+        proche = lambda b: abs(b.x - ici)
+        if self.destination and self.arrivee is None:
+            # La destination d'abord : ce qui s'y trouve déjà n'est pas à chercher.
+            cibles = [b for b in a_voir if b.nom == self.destination]
+            if cibles:
+                return min(cibles, key=proche)
+        if self.manque() and a_voir:
+            return min(a_voir, key=lambda b: (b.nom != "Storage", proche(b)))
+        return None
+
+    def _conclure(self):
+        """Plus rien à chercher : on livre, ou on fait le bilan."""
+        if self.arrivee is not None and any(self.pris.values()) and not self.livraison:
+            self.livraison, self.cible = True, self.arrivee
+            return None
+        n, manque = sum(b.visite for b in self.batiments), self.manque()
+        if not manque:
+            if self.destination and any(self.pris.values()):
+                return f"J'ai tout pris ({self._liste(self.pris)}), mais je n'ai pas pu rejoindre : {self.nom_destination}."
+            return f"C'est fait ! J'ai pris {self._liste(self.pris)}."
+        debut = f"J'ai pris {self._liste(self.pris)}. " if any(self.pris.values()) else ""
+        bloques = {c: q for c, q in manque.items() if c in self.echecs}
+        if bloques:
+            debut += f"J'ai vu du « {self.objets[next(iter(bloques))].nom} » sans réussir à le prendre : inventaire plein ? "
+        return f"{debut}J'ai fouillé {n} bâtiment{'s' if n > 1 else ''}, il manque : {self._liste(manque)}."
 
     def _aller(self, image):
         milieu = (0.5, 0.5)  # curseur au centre : la caméra reste sur le personnage
@@ -201,26 +268,20 @@ class Mission:
             return set(), None, milieu
         l, h = self._suivre(image)
         if self.cible is None:
-            ici = self.decalage[0] + l / 2
-            reste = [b for b in self.batiments if not b.visite]
-            if not reste and self.balade < 3 * BALADE:
-                # D'abord à droite, puis à gauche en repassant par le point de départ.
-                self.balade += 1
-                self.dit = "Rien ici, je cherche d'autres bâtiments un peu plus loin."
-                saut = {"ESPACE"} if self.balade % 45 > 40 else set()
-                return {self.droite if self.balade <= BALADE else self.gauche} | saut, None, milieu
-            if not reste:
-                n = sum(b.visite for b in self.batiments)
-                if self.vus > self.pris:
-                    return self._finir(f"J'ai vu {self.vus:g} « {self.objet.nom} », mais je n'ai réussi à en prendre que "
-                                       f"{self.pris:g}. Ton inventaire est peut-être plein.")
-                deja = f"J'en ai pris {self.pris:g} sur {self.quantite:g}. " if self.pris else ""
-                return self._finir(f"{deja}J'ai fouillé {n} bâtiment{'s' if n > 1 else ''} : pas "
-                                   f"{'assez ' if self.pris else ''}de « {self.objet.nom} » par ici.")
-            # Les stockages d'abord, puis les autres bâtiments.
-            self.cible = min(reste, key=lambda b: (b.nom != "Storage", abs(b.x - ici)))
+            self.cible = self._choisir(self.decalage[0] + l / 2)
+            if self.cible is None:
+                explorer = self.manque() or (self.destination and self.arrivee is None)
+                if explorer and self.balade < 3 * BALADE:
+                    # D'abord à droite, puis à gauche en repassant par le point de départ.
+                    self.balade += 1
+                    self.dit = "Je cherche d'autres bâtiments un peu plus loin."
+                    saut = {"ESPACE"} if self.balade % 45 > 40 else set()
+                    return {self.droite if self.balade <= BALADE else self.gauche} | saut, None, milieu
+                bilan = self._conclure()
+                if bilan:
+                    return self._finir(bilan)
             self.record, self.fige, self.sauts = None, 0, 0
-            self.dit = f"Je vais voir : {self.cible.nom}."
+            self.dit = f"Je rapporte tout : {self.nom_destination}." if self.livraison else f"Je vais voir : {self.cible.nom}."
         x, _ = self._a_l_ecran(self.cible, l, h)
         dx = (x - 0.5) * l
         if abs(dx) < self.cible.largeur * 0.25:
@@ -236,10 +297,14 @@ class Mission:
                 self.fige, self.sauts = 0, self.sauts + 1
                 self.record = abs(dx)
             if self.sauts >= SAUTS:
-                self.cible.visite, self.cible = True, None  # inaccessible
+                self._abandonner()
                 return set(), None, milieu
             touches.add("ESPACE")
         return touches, None, milieu
+
+    def _abandonner(self):
+        """Bâtiment inaccessible, ou qui ne s'ouvre pas."""
+        self.cible.visite, self.cible = True, None
 
     def _ouvrir(self, image):
         if self.depuis == 1:
@@ -259,51 +324,101 @@ class Mission:
         elif self.depuis > 13 + ATTENTE:
             self.essais += 1
             if self.essais >= ESSAIS:
-                self.cible.visite, self.cible = True, None
+                self._abandonner()
                 self._passer(self._aller)
             else:
                 self._passer(self._ouvrir)
         return set(), None, vise
 
-    def _fenetre(self, image):
-        """Le plus grand groupe de cases apparu depuis qu'on a appuyé sur E."""
+    def _fenetre(self, image, nouvelles=True):
+        """Les cases apparues depuis qu'on a appuyé sur E, ou celles du joueur, déjà là avant."""
         connues = {(z[0] // 8, z[1] // 8) for bloc in self.vus_ici for z in bloc}
-        nouveaux = [b for b in stockage.trouver_blocs(image) if not any((z[0] // 8, z[1] // 8) in connues for z in b)]
-        return max(nouveaux, key=len, default=None)
+        blocs = [b for b in stockage.trouver_blocs(image) if any((z[0] // 8, z[1] // 8) in connues for z in b) != nouvelles]
+        return [z for b in blocs for z in b]
+
+    def _cases(self, image, nouvelles=True):
+        cases = [self.lecteur.lire_case(image, z) for z in self._fenetre(image, nouvelles)]
+        return [c for c in cases if c.objet and c.quantite and c.objet.cle in self.voulu]
 
     def _lire(self, image):
         if self.depuis < 6:  # le temps que la fenêtre se pose
             return set(), None, None
-        cases = [self.lecteur.lire_case(image, z) for z in self._fenetre(image) or []]
-        self.a_prendre = [c for c in cases if c.objet is self.objet and c.quantite]
-        self.vus = round(self.vus + sum(c.quantite for c in self.a_prendre), 2)
-        self.a_prendre.sort(key=lambda c: (c.quantite < self.quantite - self.pris, c.quantite))
-        self._passer(self._prendre if self.a_prendre else self._fermer)
+        if self.livraison:
+            self.a_deposer = [c for c in self._cases(image, False) if self.pris[c.objet.cle] > 0]
+            self._passer(self._deposer)
+            return set(), None, None
+        cases = self._cases(image)
+        if self.cible.nom == self.destination and self.arrivee is None:
+            self.arrivee = self.cible
+            for c in cases:
+                self.sur_place[c.objet.cle] += c.quantite
+            cases = []
+        manque = self.manque()
+        self.a_prendre = [c for c in cases if c.objet.cle in manque]
+        # Pour chaque objet, la plus petite pile qui suffit ; à défaut, les plus petites d'abord.
+        self.a_prendre.sort(key=lambda c: (c.quantite < manque[c.objet.cle], c.quantite))
+        self._passer(self._prendre)
         return set(), None, None
 
-    def _prendre(self, image):
-        """Maj + clic gauche sur la case : le jeu envoie la pile dans l'inventaire."""
-        case = self.a_prendre[0]
+    def _maj_clic(self, image, case):
+        """Maj + clic gauche sur une case. Renvoie la commande, ou la quantité partie quand c'est fini."""
         x, y, d, b = case.zone
         vise = ((x + d) / 2 / image.width, (y + b) / 2 / image.height)
         k = self.depuis
-        self.dit = f"J'ai trouvé : {self.objet.nom}. Je prends."
         if k < 10:
-            return set(), None, vise
+            return (set(), None, vise), None
         if k < 16:
-            return {"MAJ", "CLIC_G"} if 12 <= k < 14 else {"MAJ"}, None, vise
+            return ({"MAJ", "CLIC_G"} if 12 <= k < 14 else {"MAJ"}, None, vise), None
         if k < 24:
-            return set(), None, (0.5, 0.02)  # on écarte le curseur pour bien relire la case
+            return (set(), None, (0.5, 0.02)), None  # on écarte le curseur pour bien relire la case
         apres = self.lecteur.lire_case(image, case.zone)
-        if apres.objet is self.objet:
+        if apres.objet is case.objet:
             reste = apres.quantite or 0
         else:  # case vidée, ou prise par un autre objet ; illisible, on ne compte rien
             reste = 0 if apres.vide or apres.objet else case.quantite
-        self.pris = round(self.pris + max(0, case.quantite - reste), 2)
-        self.a_prendre.pop(0)
-        fini = self.pris >= self.quantite
-        self._passer(self._prendre if self.a_prendre and not fini else self._fermer)
-        return set(), None, None
+        return (set(), None, None), round(max(0, case.quantite - reste), 2)
+
+    def _prendre(self, image):
+        manque = self.manque()
+        while self.a_prendre and self.a_prendre[0].objet.cle not in manque:
+            self.a_prendre.pop(0)
+        if not self.a_prendre:
+            self._passer(self._fermer)
+            return set(), None, None
+        case = self.a_prendre[0]
+        self.dit = f"J'ai trouvé : {case.objet.nom}. Je prends."
+        commande, parti = self._maj_clic(image, case)
+        if parti is not None:
+            cle = case.objet.cle
+            self.pris[cle] = round(self.pris[cle] + parti, 2)
+            if not parti:
+                self.echecs.add(cle)
+            self.a_prendre.pop(0)
+            self._passer(self._prendre)
+        return commande
+
+    def _deposer(self, image):
+        """Dans la destination : Maj + clic gauche sur chaque ingrédient de l'inventaire. La fenêtre reste ouverte."""
+        while self.a_deposer and self.depose[self.a_deposer[0].objet.cle] >= self.pris[self.a_deposer[0].objet.cle]:
+            self.a_deposer.pop(0)
+        if self.a_deposer:
+            case = self.a_deposer[0]
+            self.dit = f"Je dépose : {case.objet.nom}."
+            commande, parti = self._maj_clic(image, case)
+            if parti is not None:
+                self.depose[case.objet.cle] = round(self.depose[case.objet.cle] + parti, 2)
+                self.a_deposer.pop(0)
+                self._passer(self._deposer)
+            return commande
+        self.livraison = False
+        garde = {c: round(n - self.depose[c], 2) for c, n in self.pris.items() if n > self.depose[c]}
+        texte = f"Je suis arrivé : {self.nom_destination}. "
+        if any(self.depose.values()):
+            texte += f"J'ai déposé {self._liste(self.depose)}. "
+        if garde:
+            texte += f"J'ai encore sur moi {self._liste(garde)}. "
+        manque = self.manque()
+        return self._finir(texte + (f"Il manque : {self._liste(manque)}." if manque else "Tout y est, à toi de lancer la fabrication !"))
 
     def _fermer(self, image):
         if self.depuis < 4:
@@ -318,8 +433,7 @@ class Mission:
                     return self._finir("Je n'arrive pas à refermer cette fenêtre, je te laisse la main.")
             return set(), None, None
         self.cible.visite, self.cible = True, None
-        if self.pris >= self.quantite:
-            plus = " (la pile entière)" if self.pris > self.quantite else ""
-            return self._finir(f"C'est fait ! J'ai pris {self.pris:g} « {self.objet.nom} »{plus}.")
+        if not self.manque() and not any(self.pris.values()):
+            return self._finir(f"Rien à aller chercher : tout est déjà dans {self.nom_destination}.")
         self._passer(self._aller)
         return set(), None, None

@@ -85,8 +85,17 @@ l'objet avec Maj + clic gauche. S'il ne trouve rien, il explore quelques seconde
 
 - Il prend des **piles entières**, donc parfois plus que demandé.
 - Il se déplace à plat et saute les petits obstacles : pas d'échelles, pas d'étages.
-- Il garde les objets sur lui : il ne les dépose pas encore dans le four.
+- Choisis un bâtiment dans **Rapporte-le** pour qu'il y dépose sa récolte. Sinon, il la garde sur lui.
 - `F8` l'arrête, `F9` te rend la main.
+
+### « Prépare telle recette dans tel bâtiment »
+
+Clique sur **Préparer une recette (TC2)**, choisis la recette, sa variante s'il y en a plusieurs, le nombre de fois et le
+bâtiment. Le robot regarde ce qui s'y trouve déjà, cherche tous les ingrédients manquants dans les autres bâtiments,
+revient et les dépose. S'il manque quelque chose, il te dit quoi.
+
+- Il ne lance pas la fabrication : c'est toi qui cliques sur la recette.
+- Les quantités sont arrondies au-dessus, à partir des fichiers du jeu.
 
 ## Deux sortes de joueurs
 
