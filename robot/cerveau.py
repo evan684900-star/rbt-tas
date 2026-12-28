@@ -2,13 +2,14 @@
 import math
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 from torch import nn
 
 from . import infos, sessions
-from .touches import OPPOSEES
+from .touches import CLICS, OPPOSEES
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
 LOT, LR = 64, 1e-3
@@ -51,6 +52,59 @@ class Reseau(nn.Sequential):
 
 reseau = Reseau
 NB_TRAITS = 5
+CASES = 22          # la carte de visée fait 22x22 cases
+PAS_CASE = 4 / 84   # taille d'une case, en fraction de la fenêtre
+
+
+class Visee(nn.Module):
+    """Dit où mettre le curseur : une carte de l'écran, plus chaude là où le joueur viserait.
+
+    Réseau à part : les jeux sans souris n'en ont pas, et les touches n'en souffrent pas.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.fin = nn.Conv2d(PILE + 2, 32, 8, 4, 4)
+        self.moyen = nn.Conv2d(32, 64, 3, 2, 1)
+        self.large = nn.Conv2d(64, 64, 3, 2, 1)
+        self.monte1, self.monte2 = nn.Conv2d(64, 32, 3, 1, 1), nn.Conv2d(32, 32, 3, 1, 1)
+        self.sortie = nn.Conv2d(32, 1, 3, 1, 1)
+
+    def forward(self, x):
+        b, _, h, l = x.shape
+        axe = torch.linspace(-1, 1, h, device=x.device)
+        reperes = torch.stack(torch.meshgrid(axe, axe, indexing="ij")).expand(b, 2, h, l)
+        a = torch.relu(self.fin(torch.cat([x, reperes], dim=1)))
+        m = torch.relu(self.moyen(a))
+        g = torch.relu(self.large(m))
+        m = torch.relu(self.monte1(m + nn.functional.interpolate(g, size=m.shape[-2:])))
+        a = torch.relu(self.monte2(nn.functional.interpolate(m, size=a.shape[-2:])) + a)
+        return self.sortie(a).flatten(1)
+
+
+def _centres(appareil):
+    return (torch.arange(CASES, device=appareil) * 4 - 0.5 + 0.5) / 84
+
+
+def cible_visee(xy):
+    """Carte voulue pour des positions (n, 2) : une petite tache autour de chaque point."""
+    c = _centres(xy.device)
+    gx = torch.exp(-((xy[:, :1] - c) / PAS_CASE) ** 2)
+    gy = torch.exp(-((xy[:, 1:] - c) / PAS_CASE) ** 2)
+    t = (gy[:, :, None] * gx[:, None, :]).flatten(1)
+    return t / t.sum(dim=1, keepdim=True).clamp(min=1e-6)
+
+
+def lire_visee(cartes):
+    """Position (n, 2) : la case la plus chaude, affinée par ses voisines."""
+    p = torch.softmax(cartes, dim=1).view(-1, CASES, CASES)
+    i = p.flatten(1).argmax(dim=1)
+    n = torch.arange(CASES, device=p.device)
+    pres = ((n[None] - (i // CASES)[:, None]).abs() <= 1)[:, :, None] & ((n[None] - (i % CASES)[:, None]).abs() <= 1)[:, None]
+    p = p * pres
+    p = p / p.sum(dim=(1, 2), keepdim=True)
+    c = _centres(p.device)
+    return torch.stack([(p.sum(dim=1) * c).sum(dim=1), (p.sum(dim=2) * c).sum(dim=1)], dim=1).clamp(0.002, 0.998)
 
 
 def traits(valeurs, maxis):
@@ -135,7 +189,7 @@ def charger_exemples(jeu):
     if not noms:
         raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue au clavier dans la fenêtre du jeu.")
 
-    images, touches, piles, controle, poids, lues = [], [], [], [], [], []
+    images, touches, piles, controle, poids, lues, souris = [], [], [], [], [], [], []
     noms_infos = infos.noms_utiles(jeu)
     ecartees = 0
     base = 0
@@ -149,7 +203,10 @@ def charger_exemples(jeu):
             ecartees += int(refaits.sum())
         ecartees += int((d["humain"] & (d["rates"] | d["avant_coup"])).sum())
         colonnes = d["noms"].tolist()
-        y = d["touches"][:, [colonnes.index(nom) for nom in noms]]
+        # Une vieille session peut ignorer des touches suivies depuis.
+        y = np.stack([d["touches"][:, colonnes.index(nom)] if nom in colonnes else np.zeros(n, np.uint8)
+                      for nom in noms], axis=1)
+        souris.append(d["souris"])
         c = (np.arange(n) // BLOC) % UN_BLOC_SUR == UN_BLOC_SUR // 2
         p = indices_pile(d["segments"])
         lues.append(np.stack([d["infos"].get(nom, np.full(n, np.nan)) for nom in noms_infos], axis=1)
@@ -163,15 +220,20 @@ def charger_exemples(jeu):
         utile = ~c & ~c[p].any(axis=1) & humain
         poids.append(utile * (1.0 if complete else POIDS_CORRECTION))
         base += n
-    return (noms, np.concatenate(images), np.concatenate(touches), np.concatenate(piles),
-            np.concatenate(controle), np.concatenate(poids), ecartees, noms_infos, np.concatenate(lues))
+    return SimpleNamespace(
+        noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),
+        controle=np.concatenate(controle), poids=np.concatenate(poids), ecartees=ecartees,
+        noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris))
 
 
 class Cerveau:
-    def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=()):
+    def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=(),
+                 visee=None, precision=None):
         self.noms, self.net, self.seuils = noms, net.to(APPAREIL).eval(), seuils
         self.fidelite, self.images_vues = fidelite, images_vues
         self.noms_infos, self.maxis = list(noms_infos), list(maxis)
+        self.visee = visee.to(APPAREIL).eval() if visee else None  # None : jeu sans souris
+        self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
     @staticmethod
     def chemin(jeu) -> Path:
@@ -186,15 +248,20 @@ class Cerveau:
         noms_infos = d.get("noms_infos", [])
         net = reseau(len(d["noms"]), len(noms_infos))
         net.load_state_dict(d["poids"])
+        visee = None
+        if d.get("visee"):
+            visee = Visee()
+            visee.load_state_dict(d["visee"])
         return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"],
-                   noms_infos, d.get("maxis", []))
+                   noms_infos, d.get("maxis", []), visee, d.get("precision"))
 
     def sauver(self, jeu):
         f = self.chemin(jeu)
         tmp = f.with_suffix(".tmp")
         torch.save({"noms": self.noms, "poids": self.net.state_dict(), "seuils": self.seuils.tolist(),
                     "fidelite": self.fidelite, "images_vues": self.images_vues,
-                    "noms_infos": self.noms_infos, "maxis": self.maxis}, tmp)
+                    "noms_infos": self.noms_infos, "maxis": self.maxis,
+                    "visee": self.visee.state_dict() if self.visee else None, "precision": self.precision}, tmp)
         tmp.replace(f)
 
     @torch.inference_mode()
@@ -204,8 +271,13 @@ class Cerveau:
         t = torch.from_numpy(traits(valeurs, self.maxis)).to(APPAREIL) if self.noms_infos else None
         return torch.sigmoid(self.net(x, t)).cpu().numpy()
 
+    @torch.inference_mode()
+    def viser(self, piles):
+        """Où le joueur mettrait le curseur : (N, 2) en fractions de la fenêtre."""
+        return lire_visee(self.visee(torch.from_numpy(piles).to(APPAREIL).float() / 255)).cpu().numpy()
+
     def decider(self, pile, lues=None):
-        """Renvoie (touches à tenir, certitude 0..1) pour les 4 dernières images et les infos {nom: valeur}."""
+        """Renvoie (touches à tenir, certitude 0..1, position du curseur ou None) pour les 4 dernières images et les infos {nom: valeur}."""
         valeurs = [np.nan if (lues or {}).get(n) is None else lues[n] for n in self.noms_infos]
         p = self.probabilites(pile[None], np.array([valeurs], np.float32))[0]
         choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= s}
@@ -213,11 +285,14 @@ class Cerveau:
         for a, b in OPPOSEES:
             if a in choix and b in choix:
                 choix.discard(a if marge[a] < marge[b] else b)
-        return choix, float(np.abs(2 * p - 1).mean())
+        return choix, float(np.abs(2 * p - 1).mean()), tuple(self.viser(pile[None])[0]) if self.visee else None
 
 
 def _varier(x, marge=3):
-    """Décale un peu chaque pile et change sa luminosité : le robot généralise bien mieux."""
+    """Décale un peu chaque pile et change sa luminosité : le robot généralise bien mieux.
+
+    Renvoie aussi le décalage (x, y) du contenu, en fraction de l'image.
+    """
     b, n, h, l = x.shape
     x = nn.functional.pad(x, (marge,) * 4, mode="replicate")
     dy, dx = torch.randint(0, 2 * marge + 1, (2, b, 1), device=x.device)
@@ -226,12 +301,15 @@ def _varier(x, marge=3):
     lots = torch.arange(b, device=x.device)[:, None, None, None]
     x = x[lots, torch.arange(n, device=x.device)[None, :, None, None], ys, xs]
     contraste, lumiere = torch.rand(2, b, 1, 1, 1, device=x.device) - 0.5
-    return x * (1 + 0.2 * contraste) + 0.1 * lumiere
+    decalage = torch.cat([marge - dx, marge - dy], dim=1).float() / l
+    return x * (1 + 0.2 * contraste) + 0.1 * lumiere, decalage
 
 
 def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
     """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
-    noms, images, touches, piles, controle, poids, ecartees, noms_infos, lues = charger_exemples(jeu)
+    ex = charger_exemples(jeu)
+    noms, images, touches, piles, noms_infos, lues = ex.noms, ex.images, ex.touches, ex.piles, ex.noms_infos, ex.lues
+    controle, poids = ex.controle, ex.poids
     i_app, i_ctl = np.flatnonzero(poids), np.flatnonzero(controle)
     tirage = poids[i_app] / poids[i_app].sum()
     ancien = Cerveau.charger(jeu)
@@ -242,10 +320,19 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     cerveau = Cerveau(noms, net, np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis,
                       images_vues=sum(s["images_humaines"] for s in sessions.lister(jeu)))
 
+    # La souris ne s'apprend que si le joueur s'en est vraiment servi.
+    vise = np.isfinite(ex.souris).all(axis=1)
+    bouge = ex.souris[vise & (poids > 0)]
+    if len(bouge) >= MIN_IMAGES // 2 and bouge.std(axis=0).max() > 0.02:
+        cerveau.visee = (ancien.visee if ancien and ancien.visee else Visee()).to(APPAREIL).train()
+    # Viser juste compte surtout quand on clique.
+    clics = [k for k, nom in enumerate(noms) if nom in CLICS]
+    poids_visee = np.where(vise, 1.0, 0.0) * (1 + 2 * touches[:, clics].any(axis=1)) if clics else vise * 1.0
+
     freq = touches[i_app].mean(axis=0)
     equilibre = np.clip((1 - freq) / np.maximum(freq, 1e-3), 1, 3)
     perte = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(equilibre, dtype=torch.float32, device=APPAREIL))
-    opt = torch.optim.AdamW(net.parameters(), lr=LR, weight_decay=1e-2)
+    opt = torch.optim.AdamW([*net.parameters(), *(cerveau.visee.parameters() if cerveau.visee else [])], lr=LR, weight_decay=1e-2)
     hasard = np.random.default_rng()
     # Peu d'images demandent quand même beaucoup de pas : trop court, le robot
     # semble fidèle sur le papier mais joue très mal.
@@ -266,7 +353,14 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             v = np.where(hasard.random((LOT, len(noms_infos))) < 0.1, np.nan, lues[idx])
             t = torch.from_numpy(traits(v, maxis)).to(APPAREIL)
         opt.zero_grad()
-        perte(net(_varier(x), t), y).backward()
+        x, decalage = _varier(x)
+        total = perte(net(x, t), y)
+        if cerveau.visee:
+            xy = torch.from_numpy(np.nan_to_num(ex.souris[idx])).to(APPAREIL) + decalage
+            p = torch.from_numpy(poids_visee[idx]).to(APPAREIL).float()
+            ecart = -(cible_visee(xy) * torch.log_softmax(cerveau.visee(x), dim=1)).sum(dim=1)
+            total = total + 0.3 * (ecart * p).sum() / p.sum().clamp(min=1)
+        total.backward()
         opt.step()
         fait += 1
         part = max(fait / pas, (time.monotonic() - depart) / max_secondes)
@@ -277,7 +371,16 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]], lues[i_ctl[d:d + 256]])
                                 for d in range(0, len(i_ctl), 256)])
         cerveau.seuils, cerveau.fidelite = _regler_seuils(proba, touches[i_ctl] > 0)
-    cerveau.ecartees = ecartees
+    if cerveau.visee:
+        cerveau.visee.eval()
+        i = np.flatnonzero(controle & vise)
+        # Sans rien à viser, le curseur traîne n'importe où : seuls les clics disent s'il vise juste.
+        au_clic = i[touches[i][:, clics].any(axis=1)] if clics else i[:0]
+        i = au_clic if len(au_clic) >= 5 else i
+        if len(i):
+            vues = np.concatenate([cerveau.viser(images[piles[i[d:d + 256]]]) for d in range(0, len(i), 256)])
+            cerveau.precision = float(np.median(np.hypot(*(vues - ex.souris[i]).T)))
+    cerveau.ecartees = ex.ecartees
     cerveau.coups = sum(c["humain"] for s in sessions.lister(jeu) for c in s["coups"] or [])
     cerveau.sauver(jeu)
     return cerveau

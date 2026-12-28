@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import experts, infos, sessions
+from . import experts, garde, infos, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -87,6 +87,9 @@ class Moteur:
     def jouer_expert(self, fenetre, jeu):
         self._lancer("jeu", self._jouer_expert, fenetre, jeu)
 
+    def garder(self, fenetre, jeu):
+        self._lancer("jeu", self._garder, fenetre, jeu)
+
     def apprendre(self, jeu):
         self._lancer("apprentissage", self._apprendre, jeu)
 
@@ -121,6 +124,7 @@ class Moteur:
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
                      f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %."
                      + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else "")
+                     + (f" Je vise à {c.precision * 100:.0f} % de l'écran près." if c.precision is not None else "")
                      + (f" Coups reçus étudiés : {c.coups}." if c.coups else ""))
 
     def _jouer(self, fenetre, jeu):
@@ -141,16 +145,25 @@ class Moteur:
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
-        self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None), True)
+        self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None, None), True)
 
-    def _boucle(self, fenetre, jeu, decider, expert=False):
+    def _garder(self, fenetre, jeu):
+        reglage = garde.charger(jeu)
+        if not reglage.exemples:
+            raise DonneesInsuffisantes("Montre-moi d'abord sur quoi tirer.")
+        g = garde.Garde(reglage)
+        self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: g.decider(image, reprise), True, True)
+        vus = ", ".join(f"{n} fois {nom}" for nom, n in g.alertes.items()) or "rien à signaler"
+        self.etat.message += f" Garde terminée : {vus}."
+
+    def _boucle(self, fenetre, jeu, decider, expert=False, en_garde=False):
         """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.
 
         En jeu, F9 rend la main au joueur puis la reprend : ses corrections
         servent ensuite d'exemples, pile là où le robot se trompait.
         """
         e, sys_, capteur = self.etat, creer_systeme(), Capteur()
-        images, touches, temps, segments, certitudes, humain, rates = [], [], [], [], [], [], []
+        images, touches, temps, segments, certitudes, humain, rates, souris = [], [], [], [], [], [], [], []
         lecteur, zone_vie, lectures, film, vues = None, None, [], deque(maxlen=IPS), []
         avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
         e.main_humaine = decider is None
@@ -221,8 +234,10 @@ class Moteur:
                 e.infos = [(z, lues[z.nom]) for z in lecteur.zones]
                 maintenant = time.perf_counter()
                 if decider:
-                    voulues, certitude = decider(image, petite, reprise, lues)
+                    voulues, certitude, vise = decider(image, petite, reprise, lues)
                 if not e.main_humaine:
+                    if vise and sys_.est_active(fenetre) and not self._stop.is_set():
+                        self._viser(sys_, zone, vise, bool((voulues - tenues) & CLICS))
                     if voulues & CLICS and not self._curseur_dans(sys_, zone):
                         voulues -= CLICS
                     # Le jeu a pu perdre le premier plan pendant la réflexion.
@@ -247,6 +262,9 @@ class Moteur:
                     if len(images) % 3 == 0:
                         film.append((len(images), image.resize((400, max(1, round(400 * image.height / image.width))),
                                                                Image.Resampling.BILINEAR, reducing_gap=1.5)))
+                x, y = sys_.curseur()
+                x, y = (x - zone[0]) / zone[2], (y - zone[1]) / zone[3]
+                souris.append((x, y) if 0 <= x < 1 and 0 <= y < 1 else (np.nan, np.nan))
                 images.append(petite)
                 touches.append([n in voulues for n in NOMS])
                 humain.append(e.main_humaine)
@@ -284,7 +302,7 @@ class Moteur:
                     np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert,
                     np.array(rates), vies, vues,
                     bool(zone_vie) and zone_vie.type == "nombre",
-                    list(zip(lecteur.zones, np.array(lectures, np.float32).T))))
+                    list(zip(lecteur.zones, np.array(lectures, np.float32).T)), souris, en_garde))
                 e.message = raison + "Session enregistrée."
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."
@@ -300,6 +318,15 @@ class Moteur:
         for i in recus:
             if film and i - 5 >= film[0][0] and len(vues) < MAX_VUES and not any(abs(i - k) < 6 for k, _ in vues):
                 vues.append((i, min(film, key=lambda f: abs(f[0] - (i - 5)))[1]))
+
+    @staticmethod
+    def _viser(sys_, zone, vise, tout_de_suite):
+        """Glisse vers le point visé, et s'y pose net au moment de cliquer."""
+        x, y = sys_.curseur()
+        dx, dy = zone[0] + vise[0] * zone[2] - x, zone[1] + vise[1] * zone[3] - y
+        if tout_de_suite or max(abs(dx), abs(dy)) > 2:
+            part = 1.0 if tout_de_suite else 0.6
+            sys_.bouger(round(x + part * dx), round(y + part * dy))
 
     @staticmethod
     def _curseur_dans(sys_, zone):

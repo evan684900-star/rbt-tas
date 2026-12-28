@@ -13,12 +13,13 @@ _SPECIALES = {
     "ENTREE": (0x0D, "Return", "Entrée"),
     "MAJ": (0xA0, "Shift_L", "Maj"),
     "CTRL": (0xA2, "Control_L", "Ctrl"),
+    "TAB": (0x09, "Tab", "Tab"),
     "CLIC_G": (0x01, None, "Clic gauche"),
     "CLIC_D": (0x02, None, "Clic droit"),
 }
 
 TOUCHES = dict(_SPECIALES)
-for _c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+for _c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
     TOUCHES[_c] = (ord(_c), _c.lower(), _c)
 
 NOMS = list(TOUCHES)

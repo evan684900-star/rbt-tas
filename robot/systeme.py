@@ -53,6 +53,7 @@ class SystemeWindows:
             ("SetForegroundWindow", [w.HWND], w.BOOL),
             ("ShowWindow", [w.HWND, ctypes.c_int], w.BOOL),
             ("GetCursorPos", [ctypes.POINTER(w.POINT)], w.BOOL),
+            ("GetSystemMetrics", [ctypes.c_int], ctypes.c_int),
             ("GetAsyncKeyState", [ctypes.c_int], ctypes.c_short),
             ("MapVirtualKeyW", [w.UINT, w.UINT], w.UINT),
             ("SendInput", [w.UINT, ctypes.POINTER(Entree), ctypes.c_int], w.UINT),
@@ -112,13 +113,24 @@ class SystemeWindows:
         self.u.GetCursorPos(self.c.byref(p))
         return p.x, p.y
 
+    def bouger(self, x, y):
+        """Place le curseur en (x, y), en pixels de l'écran, comme le ferait une vraie souris."""
+        g, h, l, b = (self.u.GetSystemMetrics(k) for k in (76, 77, 78, 79))  # tous les écrans réunis
+        e = self.Entree()
+        e.type = 0
+        e.u.souris.dx = ((int(x) - g) * 65536 + 32768) // max(l, 1)
+        e.u.souris.dy = ((int(y) - h) * 65536 + 32768) // max(b, 1)
+        e.u.souris.flags = 0x1 | 0x8000 | 0x4000
+        self.u.SendInput(1, self.c.byref(e), self.c.sizeof(e))
+
     def _baissee(self, vk):
         # Bit 15 : enfoncée maintenant. Bit 0 : tapée depuis la dernière lecture
         # (rattrape les appuis trop brefs pour tomber sur une de nos lectures).
         return bool(self.u.GetAsyncKeyState(vk) & 0x8001)
 
     def touches_enfoncees(self, noms):
-        return {n for n in noms if self._baissee(TOUCHES[n][0])}
+        n = {n for n in noms if self._baissee(TOUCHES[n][0])}
+        return n - {"TAB"} if "TAB" in n and self._baissee(0x12) else n  # Alt+Tab ne fait pas partie du jeu
 
     def arret_demande(self):
         return self._baissee(0x77)  # F8
@@ -199,6 +211,10 @@ class SystemeX11:
     def curseur(self):
         p = self.racine.query_pointer()
         return p.root_x, p.root_y
+
+    def bouger(self, x, y):
+        self.xtest.fake_input(self.d, self.X.MotionNotify, x=int(x), y=int(y))
+        self.d.flush()
 
     def touches_enfoncees(self, noms):
         carte = self.d.query_keymap()

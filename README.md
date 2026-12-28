@@ -15,7 +15,7 @@ Pour l'essayer sans risque, lance le petit jeu fourni dans un terminal ouvert da
 
 1. Mets ton jeu en **mode fenêtré**, puis choisis sa fenêtre dans l'appli.
 2. **Regarde-moi jouer** : joue 10 minutes ou plus. `F8` pour finir.
-3. **Entraîne-toi** : de quelques dizaines de secondes à quelques minutes.
+3. **Entraîne-toi** : de quelques dizaines de secondes à 15 minutes, surtout s'il apprend aussi la souris.
 4. **À toi de jouer !** Lâche le clavier. `F8` l'arrête à tout moment.
 
 **Pour le rendre vraiment bon :** quand il fait n'importe quoi, appuie sur `F9`, montre-lui la bonne
@@ -54,11 +54,24 @@ Il affiche aussitôt ce qu'il lit, pour que tu vérifies. Un nombre, une barre o
 La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, l'évolution de tes
 infos, le rythme, les touches utilisées, les zones animées de l'écran, et compare le robot à toi.
 
+### La garde
+
+Il surveille un endroit pendant que tu es absent, et tire sur les monstres que tu lui as montrés.
+
+1. **Régler la garde** : entoure un monstre, donne-lui un nom, **Ajouter**. Prends une « nouvelle photo »
+   pour le montrer sous d'autres poses. 8 images maximum.
+2. Choisis si besoin **la zone à surveiller** et **la touche qui sort l'arme**.
+3. Si ton jeu affiche un signe quand un mur bloque le tir, montre-le aussi : tant qu'il le voit, il ne tire pas.
+   Sans ce signe, il abandonne une cible après 3 secondes de tir sans résultat.
+4. À l'étape 3, choisis **Monter la garde**. `F8` l'arrête.
+
+Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
+
 ## Deux sortes de joueurs
 
 | | Robot qui apprend | Bot expert |
 |---|---|---|
-| Fonctionne sur | presque tous les jeux au clavier | un seul jeu |
+| Fonctionne sur | presque tous les jeux au clavier et à la souris | un seul jeu |
 | Il lui faut | tes parties | un fichier Python écrit pour ce jeu |
 | Niveau | au mieux, proche du tien | peut être bien plus fort que toi |
 
@@ -80,14 +93,21 @@ parfois la grande porte. Il ne sait pas finir le jeu.
 ## À savoir
 
 - **Jeux solo uniquement.** En ligne, c'est de la triche et tu risques le bannissement.
-- Il gère le clavier (flèches, lettres, Espace, Entrée, Maj, Ctrl) et les clics, **pas les mouvements
-  de la souris** ni la manette.
+- Il gère le clavier (flèches, lettres, chiffres, Espace, Entrée, Maj, Ctrl, Tab), la souris et ses deux clics.
+  Pas la molette, pas la manette, ni les jeux en vue subjective, où le curseur est caché.
+- Pour viser, il voit l'écran en tout petit : il vise bien les grosses cibles, moins les détails.
 - La fenêtre du jeu doit rester visible : il regarde l'écran, comme toi.
 - Si le jeu tourne en administrateur, lance aussi `lancer.bat` en administrateur.
 - Les touches ne sont lues que quand la fenêtre du jeu est au premier plan. Tout reste sur ton PC,
   dans `parties/`. Ne tape pas de mot de passe dans le jeu pendant l'observation.
 
+## Mises à jour
+
+`lancer.bat` installe tout seul la dernière [version publiée](https://github.com/evan684900-star/rbt-tas/releases/latest).
+Tes parties et tes réglages ne sont pas touchés. Sans connexion, il lance simplement la version que tu as.
+Si tu modifies le code toi-même, une mise à jour écrase tes changements (l'ancienne version reste dans `.maj/`).
+
 ## Tests
 
-`python -m pytest tests` pour le cœur, `python tests/bout_en_bout.py` pour une vraie partie à l'écran
-(ne touche à rien pendant ce temps).
+`python -m pytest tests` pour le cœur, `python tests/bout_en_bout.py` et `python tests/souris_en_vrai.py` pour
+de vraies parties à l'écran (ne touche à rien pendant ce temps). Chaque version n'est publiée que si tout est réussi.

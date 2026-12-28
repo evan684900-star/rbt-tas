@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from robot import infos, interface, sessions
+from robot import garde, infos, interface, sessions
 from robot.touches import NOMS
 
 
@@ -125,3 +125,44 @@ def test_analyses(fenetre):
         assert a.entete.text() and a.remarques.text()
         fenetre.grab()  # dessine vraiment tous les graphiques
     fenetre.tic()
+
+
+def test_regler_la_garde(fenetre):
+    im = Image.new("RGB", (800, 600), (60, 80, 50))
+    d = ImageDraw.Draw(im)
+    d.ellipse((300, 300, 360, 340), fill=(140, 140, 150))
+    d.rectangle((345, 305, 358, 312), fill=(20, 20, 20))
+    dlg = interface.DialogueGarde(fenetre, im, garde.Reglage(), lambda delai, suite: suite(im))
+    dlg.show()
+    c, k = dlg.choix, dlg.choix.width() / 800
+
+    def tracer(x, y, x2, y2):
+        a, b = (QPoint(round(u * k), round(w * k)) for u, w in ((x, y), (x2, y2)))
+        QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=a)
+        QTest.mouseMove(c, b)
+        QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=b)
+
+    assert not dlg.ok.isEnabled()
+    dlg.ajouter()
+    assert "Entoure" in dlg.etat.text()
+    tracer(296, 296, 364, 344)
+    dlg.ajouter()
+    assert "nom" in dlg.etat.text()
+    dlg.nom.setEditText("Raton")
+    dlg.ajouter()
+    assert dlg.ok.isEnabled() and len(dlg.exemples) == 1
+    dlg.quoi.setCurrentIndex(dlg.ZONE)
+    tracer(100, 100, 700, 500)
+    dlg.ajouter()
+    assert dlg.zone[0] == pytest.approx(0.125, abs=0.01)
+    dlg.arme.setCurrentIndex(dlg.arme.findData("2"))
+    dlg.b_photo.click()
+    dlg.grab()
+    garde.sauver("Mon Jeu", dlg.reglage())
+    r = garde.charger("Mon Jeu")
+    assert (r.arme, r.zone, r.exemples[0].nom) == ("2", dlg.zone, "Raton")
+    fenetre.jouer.fenetres.setCurrentIndex(1)
+    fenetre.jouer.rafraichir()
+    assert fenetre.jouer.joueur.findData("garde") >= 0
+    dlg.retirer(dlg.exemples[0])
+    assert not dlg.ok.isEnabled()

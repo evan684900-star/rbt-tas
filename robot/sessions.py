@@ -44,11 +44,12 @@ def lister_jeux():
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None, expert=False, rates=None, vie=None, vues=(), vie_nombre=False, infos=()):
+                humain=None, expert=False, rates=None, vie=None, vues=(), vie_nombre=False, infos=(), souris=None, garde=False):
     """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier.
 
     vie : vie à chaque image, écrite en chiffres si vie_nombre. vues : [(indice, capture)] prises
     juste avant les coups. infos : [(zone, valeurs)], NaN quand la valeur était illisible.
+    souris : position (x, y) du curseur en fractions de la fenêtre, NaN quand il en sort.
     """
     if humain is None:
         humain = np.full(len(images), auteur == "humain")
@@ -61,6 +62,7 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
     tmp.mkdir(parents=True)
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
                         segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates,
+                        **({} if souris is None else {"souris": np.asarray(souris, np.float32)}),
                         noms_infos=np.array([z.nom for z, _ in infos], dtype=str),
                         infos=np.array([v for _, v in infos], np.float32).reshape(len(infos), len(images)),
                         **({} if vie is None else {"vie": vie, "vie_nombre": vie_nombre}))
@@ -77,7 +79,7 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
             if capture is not None and abs(i - c["image"]) <= ips:
                 c["capture"] = f"coup_{k + 1}.jpg"
                 capture.save(tmp / c["capture"], quality=80)
-    a.update(auteur=auteur, expert=expert, images_humaines=int(bons.sum()), images_ratees=int(rates.sum()),
+    a.update(auteur=auteur, expert=expert, garde=garde, images_humaines=int(bons.sum()), images_ratees=int(rates.sum()),
              date=quand.isoformat(timespec="seconds"))
     (tmp / "analyse.json").write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     if ecran is not None:
@@ -101,6 +103,7 @@ def lister(jeu):
         a.setdefault("images_ratees", 0)
         a.setdefault("coups", None)
         a.setdefault("infos", [])
+        a.setdefault("garde", False)
         a["dossier"] = str(f.parent)
         resultat.append(a)
     return resultat
@@ -110,6 +113,7 @@ def charger_donnees(dossier):
     with np.load(Path(dossier) / "donnees.npz") as z:
         d = {k: z[k] for k in z.files}
     d.setdefault("rates", np.zeros(len(d["images"]), bool))
+    d.setdefault("souris", np.full((len(d["images"]), 2), np.nan, np.float32))
     if "vie" in d:
         # Un coup, et la seconde qui l'a provoqué
         d["coups"] = np.zeros(len(d["images"]), bool)

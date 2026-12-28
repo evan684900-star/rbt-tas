@@ -1,4 +1,5 @@
 """Fenêtre principale : page Jouer et page Analyses."""
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -10,13 +11,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, infos, sessions
+from . import analyses, experts, garde, infos, maj, sessions
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
 from .moteur import IPS, Capteur, Moteur
 from .systeme import creer_systeme
-from .touches import NOMS, etiquette
+from .touches import CLICS, NOMS, etiquette
 
 STYLE = """
 * { font-family: "Segoe UI", "Inter", "DejaVu Sans"; font-size: 13px; color: #efefef; }
@@ -73,7 +74,7 @@ def texte(contenu="", nom="", retour=False):
 
 
 def qui(s):
-    return "Bot expert" if s["expert"] else NOM[s["auteur"]]
+    return "Garde" if s["garde"] else "Bot expert" if s["expert"] else NOM[s["auteur"]]
 
 
 def bouton(contenu, action, nom=""):
@@ -124,12 +125,16 @@ class ChoixZone(QLabel):
 
     def __init__(self, image, taille_max, fini):
         super().__init__()
-        self.setPixmap(en_pixmap(image).scaled(taille_max, Qt.AspectRatioMode.KeepAspectRatio,
-                                               Qt.TransformationMode.SmoothTransformation))
-        self.setFixedSize(self.pixmap().size())
+        self.taille_max = taille_max
+        self.photo(image)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.debut, self.zone, self.fini = None, QRect(), fini
         self.connues = []  # [(nom, zone)] déjà enregistrées
+
+    def photo(self, image):
+        self.setPixmap(en_pixmap(image).scaled(self.taille_max, Qt.AspectRatioMode.KeepAspectRatio,
+                                               Qt.TransformationMode.SmoothTransformation))
+        self.setFixedSize(self.pixmap().size())
 
     def effacer(self):
         self.zone = QRect()
@@ -324,6 +329,143 @@ class DialogueInfos(QDialog):
         self.choix.update()
 
 
+class DialogueGarde(QDialog):
+    """On montre au garde les monstres à abattre, la zone à surveiller et la touche de l'arme."""
+    MONSTRE, ZONE, SIGNE = range(3)
+
+    def __init__(self, parent, image, reglage, photographier=None):
+        super().__init__(parent)
+        self.setWindowTitle("La garde")
+        self.image, self.photographier = image, photographier
+        self.zone, self.exemples = tuple(reglage.zone), list(reglage.exemples)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Montre-moi sur quoi tirer", "soustitre"))
+        v.addWidget(texte("Entoure un monstre de près, puis ajoute-le. Montre-le sous plusieurs poses : je le "
+                          "reconnaîtrai mieux. Je ne tire que sur ce que tu m'as montré.", "doux", True))
+        place = (parent.screen() if parent else QApplication.primaryScreen()).availableSize()
+        self.choix = ChoixZone(image, QSize(int(place.width() * 0.75), int(place.height() * 0.5)), lambda: None)
+        v.addWidget(self.choix)
+        self.quoi, self.nom, self.arme = QComboBox(), QComboBox(), QComboBox()
+        self.quoi.addItems(["Un monstre à abattre", "La zone à surveiller", "Le signe « tir bloqué »"])
+        self.quoi.currentIndexChanged.connect(lambda k: self.nom.setEnabled(k == self.MONSTRE))
+        self.nom.setEditable(True)
+        self.nom.lineEdit().setPlaceholderText("Son nom")
+        self.nom.addItems(sorted({e.nom for e in self.exemples if not e.bloque}))
+        self.nom.setCurrentIndex(-1)
+        self.arme.addItem("Arme déjà en main", "")
+        for n in NOMS:
+            if n not in CLICS:
+                self.arme.addItem(f"Sortir l'arme : {etiquette(n)}", n)
+        self.arme.setCurrentIndex(max(0, self.arme.findData(reglage.arme)))
+        ligne = QHBoxLayout()
+        for w in (self.quoi, self.nom, self.arme):
+            w.setMinimumWidth(100)
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            ligne.addWidget(w, 1)
+        ligne.addWidget(bouton("Ajouter", self.ajouter))
+        v.addLayout(ligne)
+        self.etat = texte("", "etat", True)
+        v.addWidget(self.etat)
+        contenu = QWidget()
+        contenu.setObjectName("page")
+        self.liste = QHBoxLayout(contenu)
+        self.liste.setContentsMargins(0, 0, 0, 0)
+        self.defile = QScrollArea()
+        self.defile.setWidgetResizable(True)
+        self.defile.setFixedHeight(128)
+        self.defile.setWidget(contenu)
+        v.addWidget(self.defile)
+        ligne = QHBoxLayout()
+        self.b_photo = bouton("Nouvelle photo dans 3 s", self._nouvelle_photo)
+        self.b_photo.setVisible(photographier is not None)
+        ligne.addWidget(self.b_photo)
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        self.ok = bouton("Enregistrer", self.accept, "principal")
+        ligne.addWidget(self.ok)
+        v.addLayout(ligne)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        self._lister()
+
+    def reglage(self):
+        return garde.Reglage(self.zone, self.arme.currentData(), self.exemples)
+
+    def _dire(self, message, erreur=False):
+        self.etat.setText(message)
+        changer(self.etat, "erreur", erreur)
+
+    def _nouvelle_photo(self):
+        self._dire("Je prends la photo dans 3 secondes : arrange-toi pour que le monstre soit visible.")
+
+        def recue(image):
+            if image is None:
+                return self._dire("Je ne vois pas la fenêtre du jeu.", True)
+            self.image = image
+            self.choix.photo(image)
+            self.choix.effacer()
+            self._dire("Photo prise !")
+
+        self.photographier(3000, recue)
+
+    def ajouter(self):
+        quoi, nom = self.quoi.currentIndex(), self.nom.currentText().strip()[:30]
+        z = self.choix.zone
+        if z.width() < 4 or z.height() < 4:
+            return self._dire("Entoure d'abord quelque chose sur la photo.", True)
+        if quoi == self.ZONE:
+            self.zone = self.choix.fractions()
+            message = "Zone enregistrée : je ne surveillerai qu'elle."
+        else:
+            if quoi == self.MONSTRE and not nom:
+                return self._dire("Donne-lui un nom.", True)
+            if len(self.exemples) >= garde.MAXI:
+                return self._dire(f"{garde.MAXI} images maximum : retires-en une d'abord.", True)
+            bloque = quoi == self.SIGNE
+            try:
+                self.exemples.append(garde.nouvel_exemple(self.image, self.choix.fractions(),
+                                                          "Tir bloqué" if bloque else nom, bloque))
+            except ValueError as x:
+                return self._dire(str(x), True)
+            message = "Si je vois ce signe, je ne tire pas." if bloque else f"« {nom} » ajouté."
+        self.choix.effacer()
+        self._dire(message)
+        self._lister()
+
+    def retirer(self, exemple):
+        self.exemples = [e for e in self.exemples if e is not exemple]
+        self._lister()
+
+    def _lister(self):
+        while self.liste.count():
+            w = self.liste.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        for e in self.exemples:
+            case = QWidget()
+            h = QVBoxLayout(case)
+            h.setContentsMargins(0, 0, 8, 0)
+            h.setSpacing(4)
+            vue = QLabel()
+            vue.setPixmap(en_pixmap(e.image).scaled(QSize(90, 48), Qt.AspectRatioMode.KeepAspectRatio,
+                                                    Qt.TransformationMode.SmoothTransformation))
+            h.addWidget(vue)
+            h.addWidget(texte(e.nom, "doux"))
+            b = bouton("Retirer", lambda e=e: self.retirer(e))
+            b.setAutoDefault(False)
+            h.addWidget(b)
+            self.liste.addWidget(case)
+        self.liste.addStretch()
+        self.defile.setVisible(bool(self.exemples))
+        entier = self.zone == (0.0, 0.0, 1.0, 1.0)
+        self.choix.connues = [] if entier else [("Zone surveillée", self.zone)]
+        self.choix.update()
+        self.ok.setEnabled(any(not e.bloque for e in self.exemples))
+
+
 class Ecran(QLabel):
     """Aperçu du jeu, redimensionné sans déformer."""
 
@@ -374,6 +516,8 @@ class PageJouer(QWidget):
         self.b_zones = bouton("Montrer des infos à l'écran", self.montrer_infos)
         ligne.addWidget(self.info_zones, 1)
         ligne.addWidget(self.b_zones)
+        self.b_garde = bouton("Régler la garde", self.regler_garde)
+        ligne.addWidget(self.b_garde)
         choix.corps.addLayout(ligne)
         v.addWidget(choix)
 
@@ -490,6 +634,7 @@ class PageJouer(QWidget):
         self.b_zones.setText("Modifier" if zones else "Montrer des infos à l'écran")
         choix = [("Robot qui apprend", "robot")] * self.a_un_cerveau
         choix += [("Bot expert", "expert")] * bool(jeu and experts.trouver(jeu))
+        choix += [("Monter la garde", "garde")] * bool(jeu and garde.pret(jeu))
         avant = self.joueur.currentData()
         self.joueur.blockSignals(True)
         self.joueur.clear()
@@ -503,6 +648,7 @@ class PageJouer(QWidget):
         libre, fen, jeu = not self.moteur.occupe, self.fenetres.currentData() is not None, bool(self.nom_jeu())
         self.b_voir.setEnabled(libre and fen and jeu)
         self.b_zones.setEnabled(libre and fen and jeu)
+        self.b_garde.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -511,17 +657,39 @@ class PageJouer(QWidget):
 
     # --- actions ---
     def montrer_infos(self):
+        self._photographier(500, self._choisir_infos)  # le temps que le jeu passe devant
+
+    def regler_garde(self):
+        self._photographier(500, self._choisir_garde)
+
+    def _photographier(self, delai, suite):
+        """Met le jeu au premier plan, attend, puis donne la capture à `suite` (None si impossible)."""
         fen = self.fenetres.currentData()
         self.systeme.activer(fen)
-        QTimer.singleShot(500, lambda: self._capturer_infos(fen))  # le temps que le jeu passe devant
 
-    def _capturer_infos(self, fen):
-        zone = self.systeme.zone(fen) if self.systeme.existe(fen) else None
-        image = Capteur().capturer(zone) if zone else None
-        self.window().activateWindow()
+        def prendre():
+            zone = self.systeme.zone(fen) if self.systeme.existe(fen) else None
+            image = Capteur().capturer(zone) if zone else None
+            (QApplication.activeModalWidget() or self.window()).activateWindow()
+            suite(image)
+
+        QTimer.singleShot(delai, prendre)
+
+    def _choisir_garde(self, image):
         if image is None:
-            self.moteur.etat.message = "Je ne vois pas la fenêtre du jeu. Est-elle réduite ou fermée ?"
-            return
+            return self._pas_de_fenetre()
+        d = DialogueGarde(self.window(), image, garde.charger(self.nom_jeu()), self._photographier)
+        if d.exec() == QDialog.DialogCode.Accepted:
+            garde.sauver(self.nom_jeu(), d.reglage())
+            self.rafraichir()
+            self.joueur.setCurrentIndex(self.joueur.findData("garde"))
+
+    def _pas_de_fenetre(self):
+        self.moteur.etat.message = "Je ne vois pas la fenêtre du jeu. Est-elle réduite ou fermée ?"
+
+    def _choisir_infos(self, image):
+        if image is None:
+            return self._pas_de_fenetre()
         d = DialogueInfos(self.window(), image, infos.charger(self.nom_jeu()))
         if d.exec() == QDialog.DialogCode.Accepted:
             infos.sauver(self.nom_jeu(), d.zones)
@@ -536,8 +704,8 @@ class PageJouer(QWidget):
         self.boutons()
 
     def jouer(self):
-        action = self.moteur.jouer_expert if self.joueur.currentData() == "expert" else self.moteur.jouer
-        action(self.fenetres.currentData(), self.nom_jeu())
+        m = self.moteur
+        {"expert": m.jouer_expert, "garde": m.garder, "robot": m.jouer}[self.joueur.currentData()](self.fenetres.currentData(), self.nom_jeu())
         self.boutons()
 
     # --- affichage en direct ---
@@ -761,7 +929,7 @@ class PageAnalyses(QWidget):
         autre = "robot" if auteur == "humain" else "humain"
         autres = [a for a in self.toutes if a["auteur"] == autre and not a["expert"]]
         quand = datetime.fromisoformat(s["date"])
-        self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Partie du bot expert' if s['expert'] else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
+        self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Garde' if s['garde'] else 'Partie du bot expert' if s['expert'] else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
         self.t["duree"].valeur.setText(format_duree(s["duree"]))
         self.t["appuis"].valeur.setText(nombre(s["appuis_minute"]))
         self.t["coups"].setVisible(s["coups"] is not None)
@@ -848,7 +1016,8 @@ class Fenetre(QMainWindow):
             n.setCheckable(True)
             b.addWidget(n)
         b.addStretch()
-        note = texte("Jeux solo uniquement : en ligne, c'est le ban.", "doux", True)
+        v = maj.version()
+        note = texte("Jeux solo uniquement : en ligne, c'est le ban." + (f"\n\nVersion {v}" if v else ""), "doux", True)
         note.setContentsMargins(12, 0, 0, 0)
         b.addWidget(note)
 
@@ -890,4 +1059,6 @@ def lancer():
     app.setStyleSheet(STYLE)
     f = Fenetre()
     f.show()
+    if os.environ.get("RBT_ESSAI"):  # examen automatique : on vérifie juste que tout s'ouvre
+        QTimer.singleShot(1500, app.quit)
     return app.exec()

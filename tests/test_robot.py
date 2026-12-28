@@ -113,7 +113,8 @@ def test_les_corrections_servent_d_exemples():
     t[~humain] = 0
     t[~humain, NOMS.index("ESPACE")] = 1  # bêtises du robot : à ne pas apprendre
     sessions.enregistrer("Jeu", "robot", im, t, h, s, NOMS, np.array([0.5]), None, 15, humain)
-    noms, *_, controle, poids, _, _, _ = cerveau.charger_exemples("Jeu")
+    ex = cerveau.charger_exemples("Jeu")
+    noms, controle, poids = ex.noms, ex.controle, ex.poids
     assert noms == ["DROITE", "GAUCHE"]
     assert not poids[:750].any() and not controle[:750].any()
     assert poids[750:].max() == cerveau.POIDS_CORRECTION
@@ -154,7 +155,8 @@ def test_les_rates_ne_sont_pas_appris():
     t[rates] = 0
     t[rates, NOMS.index("ESPACE")] = 1
     sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, rates=rates)
-    noms, *_, poids, ecartees, _, _ = cerveau.charger_exemples("Jeu")
+    ex = cerveau.charger_exemples("Jeu")
+    noms, poids, ecartees = ex.noms, ex.poids, ex.ecartees
     assert noms == ["DROITE", "GAUCHE"] and not poids[:700].any() and ecartees == 700
 
 
@@ -203,7 +205,7 @@ def test_la_seconde_avant_un_coup_n_est_pas_apprise():
     assert abs(c["image"] - 700) <= 3 and c["perte"] == pytest.approx(30, abs=1) and c["touches"]
     assert (d / c["capture"]).exists()
     assert "1 coup reçu" in " ".join(analyses.remarques(a, []))
-    poids = cerveau.charger_exemples("Jeu")[5]
+    poids = cerveau.charger_exemples("Jeu").poids
     assert not poids[688:700].any() and poids[600:670].any()
     assert a["images_humaines"] == len(im) - 16
 
@@ -289,3 +291,32 @@ def test_lecture_avec_les_polices_du_systeme():
                     if chiffres.valeur(lu) != nombre:
                         rates.append((f.stem, taille, texte, lu))
     assert len(rates) <= n * 0.01, f"{len(rates)} sur {n} : {rates[:40]}"
+
+
+def test_carte_de_visee():
+    xy = cerveau.torch.tensor([[0.5, 0.5], [0.03, 0.97], [0.31, 0.77]])
+    retour = cerveau.lire_visee(cerveau.cible_visee(xy).clamp(min=1e-9).log())
+    assert np.abs(retour.numpy() - xy.numpy()).max() < 0.015
+
+
+def test_apprendre_a_viser():
+    """Une cible claire se promène, le joueur garde le curseur dessus."""
+    r = np.random.default_rng(3)
+    n = 1500
+    xy = np.repeat(r.uniform(0.1, 0.9, (n // 10, 2)), 10, axis=0).astype(np.float32)
+    im = np.full((n, 84, 84), 30, np.uint8)
+    for k, (x, y) in enumerate(xy):
+        im[k, int(y * 84) - 3: int(y * 84) + 4, int(x * 84) - 3: int(x * 84) + 4] = 220
+    t = np.zeros((n, len(NOMS)), np.uint8)
+    t[:, NOMS.index("CLIC_G")] = np.arange(n) % 10 > 5
+    sessions.enregistrer("Jeu", "humain", im, t, np.arange(n) / 15, np.ones(n, int), NOMS, np.array([]), None, 15,
+                         souris=xy)
+    assert cerveau.entrainer("Jeu", pas=300).precision < 0.04
+    relu = cerveau.Cerveau.charger("Jeu")
+    vise = relu.decider(im[[1007] * 4])[2]
+    assert np.hypot(*(np.array(vise) - xy[1007])) < 0.06
+
+
+def test_pas_de_souris_dans_un_jeu_au_clavier():
+    sauver("Jeu")
+    assert cerveau.entrainer("Jeu", pas=20).visee is None

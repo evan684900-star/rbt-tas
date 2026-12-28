@@ -1,6 +1,15 @@
 @echo off
 cd /d "%~dp0"
 title RBT-TAS
+rem Tout le bloc est lu d'un coup : la mise a jour peut remplacer ce fichier sans le casser.
+if not defined RBT_MAJ if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" robot\maj.py
+  if errorlevel 10 (
+    set RBT_MAJ=1
+    start "RBT-TAS" cmd /c ""%~f0""
+    exit /b 0
+  )
+)
 fc /b requirements.txt ".venv\pret.txt" >nul 2>&1 && goto lancer
 if exist ".venv\Scripts\python.exe" goto installer
 

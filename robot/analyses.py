@@ -184,7 +184,7 @@ def remarques(s, autres):
     """Quelques phrases tirées des chiffres. `autres` : sessions de l'autre joueur (humain/robot)."""
     r = []
     robot = s["auteur"] == "robot"
-    qui = "Le bot expert" if s["expert"] else "Le robot"
+    qui = "Le garde" if s["garde"] else "Le bot expert" if s["expert"] else "Le robot"
     if robot and s["images_humaines"]:
         r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
                  "il en tiendra compte au prochain entraînement.")

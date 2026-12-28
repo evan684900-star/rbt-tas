@@ -7,8 +7,19 @@ permissions:
   contents: read
 jobs:
   windows:
+    name: ${{ matrix.examen }}
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - examen: Tests du code
+            commande: python -m pytest -v -o faulthandler_timeout=100 tests
+          - examen: Clavier en vrai
+            commande: python -u tests/bout_en_bout.py 60 30 essai
+          - examen: Souris et garde en vrai
+            commande: python -u tests/souris_en_vrai.py 75 30 essai
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,14 +28,49 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt pytest
-      - run: python -m pytest -v -o faulthandler_timeout=100 tests
-        timeout-minutes: 5
-      - name: Le robot regarde, apprend et joue pour de vrai
-        run: python -u tests/bout_en_bout.py 60 30 parties_test
+      - run: ${{ matrix.commande }}
         env:
           PYTHONUTF8: "1"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: captures
-          path: parties_test/*.png
+          name: captures ${{ matrix.examen }}
+          path: essai/*.png
+          if-no-files-found: ignore
+
+  lanceur:
+    name: lancer.bat
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Première installation, puis relance, dans un dossier avec des espaces et des accents
+        shell: cmd
+        env:
+          RBT_ESSAI: "1"
+        run: |
+          mkdir "%RUNNER_TEMP%\Mon été (1)"
+          robocopy . "%RUNNER_TEMP%\Mon été (1)" /E /XD .git >nul
+          cd /d "%RUNNER_TEMP%\Mon été (1)"
+          call lancer.bat <nul || exit /b 1
+          call lancer.bat <nul || exit /b 1
+
+  publier:
+    # Une version n'est publiée que si tous les examens sont réussis.
+    needs: [windows, lanceur]
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          echo "$N" > version.txt
+          git archive --format=zip --add-file=version.txt -o rbt-tas.zip HEAD
+          gh release create "v$N" rbt-tas.zip --target "$GITHUB_SHA" --latest --title "Version $N" --notes "$(git log -1 --pretty=%s)"
