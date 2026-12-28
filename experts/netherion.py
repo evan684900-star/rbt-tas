@@ -128,9 +128,11 @@ class Bot:
         self.lieux = []            # (temps, x) des dernières actions E
         self.vies = []             # la barre clignote quand on est touché : on lisse
         self.record, self.record_t = None, 0.0
+        self.marche = 0.0          # temps passé à avancer, sans compter soins, dialogues et escalade
+        self.t_image = self.t()
         self.touche_a = -99.0      # dernier coup reçu
         self.saut_fin = self.prochain_saut = self.pause_e = self.soin = 0.0
-        self.blocages = self.impasses = 0
+        self.blocages = 0
         self.grimpe = False        # activé quand foncer tout droit ne suffit plus
         self.etages = self.rates = 0
         self.niveau = 0.0
@@ -143,6 +145,7 @@ class Bot:
 
     def decider(self, image):
         t = self.t()
+        duree, self.t_image = t - self.t_image, t
         h, l = image.shape[:2]
         zoom, texte = echelles(h, l)
         # Le décor à sa taille d'origine (un pixel du jeu = un pixel), quelle que soit la fenêtre
@@ -199,8 +202,8 @@ class Bot:
         if self.grimpe and t > self.sans_grimper:
             touches = self._grimper(t, a, coin)
             if touches is not None:
-                self.record_t = t      # grimper prend du temps : ce n'est pas un cul-de-sac
                 return touches
+        self.marche += min(duree, 0.3)
         return self._bouger(t)
 
     @staticmethod
@@ -288,11 +291,10 @@ class Bot:
         # Pas de nouveau record de distance depuis 5 s : c'est un cul-de-sac.
         avancee = self.trace[-1][1] * self.sens
         if self.record is None or avancee > self.record + 30:
-            self.record, self.record_t = avancee, t
-        elif t - self.record_t > 5:
+            self.record, self.record_t = avancee, self.marche
+        elif self.marche - self.record_t > 5:
             self.sens *= -1
-            self.impasses += 1     # une traversée en grimpant, la suivante au sol
-            self.grimpe = self.impasses % 2 == 1
+            self.grimpe = self.sens < 0   # l'aller au sol, le retour en grimpant
             self.record = None
             return set()
         self.blocages = self._bloque(t)

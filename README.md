@@ -50,13 +50,14 @@ qui renvoie les touches à tenir. Exemple : [`experts/attrape_la_balle.py`](expe
 ### Le bot expert de Nétherion
 
 [`experts/netherion.py`](experts/netherion.py) joue à [Nétherion](https://netherion.vercel.app) en ne
-regardant que l'écran. Il avance, se bat, se soigne, escalade, rallume les lanternes et passe la grande porte.
+regardant que l'écran. Il avance, se bat, se soigne, escalade et rallume des lanternes.
 
 1. Ouvre le jeu et mets-le en **plein écran** (`F11`) : les onglets du navigateur fausseraient ses mesures.
 2. Commence une partie et **prends l'épée** : le bot démarre à partir de là.
 3. Dans l'appli, crée un profil dont le nom contient `Nétherion`, puis lance le bot expert.
 
-Il explore un peu au hasard : d'une partie à l'autre, il va plus ou moins loin. Il ne sait pas finir le jeu.
+Il explore un peu au hasard : en 3 minutes, il rallume 2 ou 3 des 3 lanternes du premier niveau, et passe
+parfois la grande porte. Il ne sait pas finir le jeu.
 
 ## À savoir
 
