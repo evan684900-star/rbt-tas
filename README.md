@@ -67,6 +67,17 @@ Il surveille un endroit pendant que tu es absent, et tire sur les monstres que t
 
 Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
 
+### Les stockages de Territory Control 2
+
+Ouvre un stockage dans le jeu, puis clique sur **Lire un stockage (TC2)**. Le robot reconnaît les objets grâce aux
+images du jeu installé sur ton PC, lit les quantités et retient le tout. Donne un nom à chaque stockage, puis
+cherche un objet, en français si la traduction est installée.
+
+- Il ne voit que ce qui est affiché : relis un stockage quand son contenu a changé.
+- Il lit bien à la taille normale ou doublée de l'interface du jeu, mal aux tailles intermédiaires.
+- Quelques objets ont exactement la même image (tabac et opium, certaines munitions) : il les laisse de côté.
+- Il ne va pas encore chercher les objets tout seul.
+
 ## Deux sortes de joueurs
 
 | | Robot qui apprend | Bot expert |

@@ -2,7 +2,10 @@
 
 Les images et les noms sont lus dans le dossier du jeu (mods/**/material.*.hjson) : rien n'est copié ici.
 """
+import json
 import re
+import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import chiffres
+from . import chiffres, sessions
 
 ECHELLES = (1, 2, 3, 4)
 SEUIL = 0.92          # vraies icônes : 0,94 à 0,99 ; les autres restent sous 0,91
@@ -22,6 +25,8 @@ class Objet:
     cle: str
     nom: str
     images: list      # une image RGBA par taille de tas, sans les coins que le jeu recouvre avec la quantité
+    anglais: str = ""
+    icone: np.ndarray = None  # l'image que le jeu montre dans une case, entière
 
 
 @dataclass
@@ -46,9 +51,69 @@ def _paire(texte, cle, defaut):
     return (int(m[1]), int(m[2])) if m else defaut
 
 
+def est_le_jeu(dossier):
+    return (Path(dossier) / "mods" / "TC2.Base" / "content").is_dir()
+
+
+def trouver_jeu():
+    """Dossier de Territory Control 2 : celui choisi par le joueur, sinon celui de Steam. None si introuvable."""
+    pistes = []
+    try:
+        pistes.append(Path((sessions.RACINE / "dossier_tc2.txt").read_text(encoding="utf8").strip()))
+    except (OSError, ValueError):
+        pass
+    if sys.platform == "win32":
+        import winreg
+        steam = [Path(r"C:\Program Files (x86)\Steam")]
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+                steam.insert(0, Path(winreg.QueryValueEx(k, "SteamPath")[0]))
+        except OSError:
+            pass
+        for s in list(steam):
+            try:
+                t = (s / "steamapps" / "libraryfolders.vdf").read_text(encoding="utf8", errors="replace")
+                steam += [Path(p.replace("\\\\", "\\")) for p in re.findall(r'"path"\s+"([^"]+)"', t)]
+            except OSError:
+                pass
+        pistes += [s / "steamapps" / "common" / "TerritoryControl2" for s in steam]
+    return next((p for p in pistes if est_le_jeu(p)), None)
+
+
+def retenir_jeu(dossier):
+    sessions.RACINE.mkdir(parents=True, exist_ok=True)
+    (sessions.RACINE / "dossier_tc2.txt").write_text(str(dossier), encoding="utf8")
+
+
+def _traductions(dossier):
+    """Textes anglais -> français de la traduction installée, quelle que soit la forme du fichier."""
+    try:
+        a_voir = [json.loads((dossier / "traduction_fr" / "fr.json").read_text(encoding="utf-8-sig"))]
+    except (OSError, ValueError):
+        return {}
+    textes = {}
+    while a_voir:
+        d = a_voir.pop()
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if isinstance(v, str):
+                    textes[k.strip().lower()] = v.strip()
+                else:
+                    a_voir.append(v)
+        elif isinstance(d, list):
+            a_voir += d
+    return textes
+
+
+def _simple(t):
+    """Sans accents ni majuscules, pour chercher « Écorce » en tapant « ecorce »."""
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c)).strip()
+
+
 class Catalogue:
     def __init__(self, dossier):
         dossier = Path(dossier)
+        francais = _traductions(dossier)
         dossier = dossier / "mods" if (dossier / "mods").is_dir() else dossier
         textures = {}
         for f in dossier.rglob("*.png"):
@@ -64,18 +129,22 @@ class Catalogue:
                 continue
             l, h = _paire(icone[1], "size", (16, 16))
             planche = np.asarray(Image.open(source).convert("RGBA"))
-            y = _paire(icone[1], "frame", (0, 0))[1] * h
+            colonne, ligne = _paire(icone[1], "frame", (0, 0))
+            y = ligne * h
+            entiere = planche[y:y + h, colonne * l:(colonne + 1) * l]
             images = [_sans_nombres(planche[y:y + h, x:x + l]) for x in range(0, planche.shape[1] - l + 1, l)
                       if y + h <= planche.shape[0]]
             images = [i for i in images if (i[..., 3] > 128).sum() >= PIXELS_MINI]
             if images:
                 cle = f.name[len("material."):-len(".hjson")]
-                self.objets[cle] = Objet(cle, nom[1].strip(), images)
+                self.objets[cle] = Objet(cle, francais.get(nom[1].strip().lower()) or nom[1].strip(), images, nom[1].strip(),
+                                          entiere if entiere.shape[:2] == (h, l) else None)
 
     def nommes(self, texte):
         """Objets dont le nom ou la clé contient `texte`, les plus courts d'abord."""
-        t = texte.strip().lower()
-        return sorted((o for o in self.objets.values() if t and (t in o.nom.lower() or t in o.cle)), key=lambda o: len(o.nom))
+        t = _simple(texte)
+        return sorted((o for o in self.objets.values() if t and any(t in _simple(n) for n in (o.nom, o.anglais, o.cle))),
+                      key=lambda o: len(o.nom))
 
     def reconnaitre(self, image, echelles=ECHELLES):
         """L'objet dessiné sur ce petit morceau d'écran, ou None."""

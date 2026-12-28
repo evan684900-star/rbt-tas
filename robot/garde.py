@@ -17,6 +17,7 @@ SEUIL_MINI = 0.6
 CONFIRMER = 2       # images d'affilée avant de tirer
 PATIENCE = 8        # images sans cible avant de baisser l'arme
 TIR_MAXI = 45       # 3 s de tir sans que la cible disparaisse : elle est sans doute derrière un mur
+RAFALE = 8          # images de tir d'affilée avant de relâcher : certaines armes veulent un clic par balle
 OUBLI = 120         # images (8 s) pendant lesquelles on ignore une cible intouchable
 MAXI = 8            # exemples
 
@@ -169,7 +170,7 @@ class Garde:
         self.en_alerte = False
         self.visee = None
         self.alertes = {}       # nom -> nombre de fois repéré
-        self.temps = self.debut_tir = 0
+        self.temps = self.debut_tir = self.rafale = 0
         self.empeche = 0        # images d'affilée où le jeu dit que le tir est bloqué
         self.intouchables = []  # [(position, jusqu'à quand)]
         self.a_un_signe = any(e.bloque for e in reglage.exemples)
@@ -181,7 +182,8 @@ class Garde:
         self.intouchables = [(p, fin) for p, fin in self.intouchables if fin > self.temps]
         trouve = self.detecteur.chercher(image, ignorer=[p for p, _ in self.intouchables])
         if trouve and self.visee and np.hypot(trouve[1][0] - self.visee[0], trouve[1][1] - self.visee[1]) > 0.1:
-            self.debut_tir = self.empeche = 0  # nouvelle cible
+            self.debut_tir = self.empeche = 0  # nouvelle cible, donc nouveau clic
+            self.rafale = RAFALE
         if trouve:
             self.vues, self.absent = self.vues + 1, 0
             self.visee = trouve[1]
@@ -207,4 +209,8 @@ class Garde:
             self.intouchables.append((self.visee, self.temps + OUBLI))
             self.debut_tir = self.empeche = 0
             return set(), None, self.visee
-        return (set() if mur or self.a_un_signe and self.temps - self.debut_tir < 3 else {"CLIC_G"}), None, self.visee
+        if mur or self.a_un_signe and self.temps - self.debut_tir < 3 or self.rafale >= RAFALE:
+            self.rafale = 0
+            return set(), None, self.visee
+        self.rafale += 1
+        return {"CLIC_G"}, None, self.visee

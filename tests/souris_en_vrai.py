@@ -135,6 +135,6 @@ try:
     g = bilan("garde", avant, jeu.score())
 finally:
     jeu.fermer()
-assert g[0] >= 5 and g[2] == 0, "le garde a mal travaillé"
+assert g[0] >= 5 and g[1] <= 3 and g[2] == 0, "le garde a mal travaillé"
 assert appris[0] >= 4, "le robot vise trop mal"  # sans viser, il n'en toucherait aucun
 print("OK")

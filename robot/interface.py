@@ -7,11 +7,11 @@ from pathlib import Path
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, garde, infos, maj, sessions
+from . import analyses, experts, garde, infos, maj, objets, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -48,6 +48,7 @@ QPushButton#nav:hover { background: #1f1f1f; }
 QPushButton#nav:checked { background: #262626; font-weight: 600; }
 QComboBox { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox:focus { border-color: #84b9f3; }
+QLineEdit#cherche { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox::drop-down { border: 0; width: 22px; }
 QComboBox QAbstractItemView { background: #262626; border: 1px solid #363636; selection-background-color: #1b64be; }
 QProgressBar { background: #0e2a4d; border: 0; border-radius: 4px; max-height: 8px; min-height: 8px; }
@@ -466,6 +467,86 @@ class DialogueGarde(QDialog):
         self.ok.setEnabled(any(not e.bloque for e in self.exemples))
 
 
+class DialogueStockage(QDialog):
+    """Ce que le robot a lu dans les stockages de TC2, avec une recherche par nom d'objet."""
+
+    def __init__(self, parent, jeu, lecteur, image, photographier):
+        super().__init__(parent)
+        self.setWindowTitle("Mes stockages")
+        self.resize(640, 620)
+        self.jeu, self.lecteur, self.photographier = jeu, lecteur, photographier
+        self.noms = {o.cle: o for o in lecteur.cles}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Mes stockages", "soustitre"))
+        v.addWidget(texte("Ouvre un stockage dans le jeu, donne-lui un nom ici, puis fais-le-moi lire. "
+                          "Je retiens ce que j'ai vu, mais je ne vois pas les changements tant que je ne le relis pas.",
+                          "doux", True))
+        ligne = QHBoxLayout()
+        self.nom = QComboBox()
+        self.nom.setEditable(True)
+        self.nom.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        connus = sorted(stockage.souvenirs(jeu))
+        self.nom.addItems(connus)
+        k = 1
+        while f"Stockage {k}" in connus:
+            k += 1
+        self.nom.setCurrentText(f"Stockage {k}")
+        ligne.addWidget(self.nom, 1)
+        ligne.addWidget(bouton("Lire dans 3 s", self.relire, "principal"))
+        v.addLayout(ligne)
+        self.etat = texte("", "etat", True)
+        v.addWidget(self.etat)
+        self.cherche = QLineEdit()
+        self.cherche.setObjectName("cherche")
+        self.cherche.setPlaceholderText("Je cherche… (par exemple : gras)")
+        self.cherche.textChanged.connect(lambda _: self.lister())
+        v.addWidget(self.cherche)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Objet", "Quantité", "Où"])
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        v.addWidget(self.table, 1)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        self.lister()
+        self.lire(image)
+
+    def _dire(self, message, erreur=False):
+        self.etat.setText(message)
+        changer(self.etat, "erreur", erreur)
+
+    def relire(self):
+        self._dire("Je regarde dans 3 secondes : laisse le stockage ouvert et la souris à côté.")
+        self.photographier(3000, self.lire)
+
+    def lire(self, image):
+        cases = self.lecteur.lire(image) if image is not None else []
+        if not cases:
+            return self._dire("Je ne vois pas de stockage ouvert à l'écran.", True)
+        nom = self.nom.currentText().strip()[:40] or "Stockage"
+        stockage.retenir(self.jeu, nom, stockage.resumer(cases))
+        if self.nom.findText(nom) < 0:
+            self.nom.addItem(nom)
+        pleines = [c for c in cases if not c.vide]
+        rates = sum(c.objet is None for c in pleines)
+        self._dire(f"« {nom} » : {len(pleines)} cases remplies" + (f", dont {rates} que je n'ai pas reconnues." if rates else ", toutes reconnues."))
+        self.lister()
+
+    def lister(self):
+        voulus = {o.cle for o in self.lecteur.catalogue.nommes(self.cherche.text())} if self.cherche.text().strip() else None
+        lignes = sorted((self.noms[k].nom if k in self.noms else k, -q, ou)
+                        for ou, contenu in stockage.souvenirs(self.jeu).items() for k, q in contenu.items()
+                        if voulus is None or k in voulus)
+        self.table.setRowCount(len(lignes))
+        for y, (objet, q, ou) in enumerate(lignes):
+            for x, t in enumerate((objet, f"{-q:g}".replace(".", ","), ou)):
+                self.table.setItem(y, x, QTableWidgetItem(t))
+
+
 class Ecran(QLabel):
     """Aperçu du jeu, redimensionné sans déformer."""
 
@@ -487,6 +568,7 @@ class PageJouer(QWidget):
         self.setObjectName("page")
         self.moteur, self.systeme = moteur, systeme
         self.apercu_vu, self.nom_auto = None, ""
+        self.lecteur_stock = None
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 20)
         v.setSpacing(14)
@@ -518,6 +600,8 @@ class PageJouer(QWidget):
         ligne.addWidget(self.b_zones)
         self.b_garde = bouton("Régler la garde", self.regler_garde)
         ligne.addWidget(self.b_garde)
+        self.b_stock = bouton("Lire un stockage (TC2)", self.lire_stockage)
+        ligne.addWidget(self.b_stock)
         choix.corps.addLayout(ligne)
         v.addWidget(choix)
 
@@ -650,6 +734,7 @@ class PageJouer(QWidget):
         self.b_voir.setEnabled(libre and fen and jeu)
         self.b_zones.setEnabled(libre and fen and jeu)
         self.b_garde.setEnabled(libre and fen and jeu)
+        self.b_stock.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -662,6 +747,23 @@ class PageJouer(QWidget):
 
     def regler_garde(self):
         self._photographier(500, self._choisir_garde)
+
+    def lire_stockage(self):
+        dossier = objets.trouver_jeu()
+        if dossier is None:
+            choix = QFileDialog.getExistingDirectory(self, "Où est installé Territory Control 2 ?")
+            if not choix:
+                return
+            if not objets.est_le_jeu(choix):
+                QMessageBox.warning(self, "Pas le bon dossier", "Je n'y trouve pas le jeu. Dans Steam : clic droit sur "
+                                    "le jeu, Gérer, Parcourir les fichiers locaux.")
+                return
+            objets.retenir_jeu(choix)
+            dossier = Path(choix)
+        if self.lecteur_stock is None:
+            self.lecteur_stock = stockage.Lecteur(objets.Catalogue(dossier))
+        self._photographier(500, lambda image: DialogueStockage(self.window(), self.nom_jeu(), self.lecteur_stock, image,
+                                                                self._photographier).exec())
 
     def _photographier(self, delai, suite):
         """Met le jeu au premier plan, attend, puis donne la capture à `suite` (None si impossible)."""
