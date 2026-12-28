@@ -39,6 +39,7 @@ class Etat:
     touches: set = field(default_factory=set)
     certitude: float | None = None
     progres: float = 0.0
+    reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
     apercu: Image.Image | None = None
     derniere_session: str | None = None
     fini: int = 0               # augmente à chaque fin de tâche
@@ -117,8 +118,13 @@ class Moteur:
     def _apprendre(self, jeu):
         e = self.etat
 
+        debut = time.monotonic()
+
         def progres(part):
             e.progres = part
+            passe = time.monotonic() - debut
+            if passe > 5 and part > 0:
+                e.reste = passe * (1 - part) / part
 
         c = entrainer(jeu, progres, self._stop.is_set)
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else

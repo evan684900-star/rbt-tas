@@ -717,7 +717,9 @@ class PageJouer(QWidget):
         elif e.message:
             message = e.message
         elif e.mode == "apprentissage":
-            message = f"Entraînement en cours : {e.progres * 100:.0f} %."
+            reste = ("Je démarre, laisse-moi quelques secondes." if e.reste is None else
+                     "Bientôt fini !" if e.reste < 60 else f"Encore {e.reste / 60:.0f} min environ.")
+            message = f"Entraînement en cours : {e.progres * 100:.0f} %. {reste}"
         elif e.en_pause:
             message = "En pause : clique dans la fenêtre du jeu pour reprendre."
         elif e.mode == "observation":

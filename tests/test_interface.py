@@ -166,3 +166,13 @@ def test_regler_la_garde(fenetre):
     assert fenetre.jouer.joueur.findData("garde") >= 0
     dlg.retirer(dlg.exemples[0])
     assert not dlg.ok.isEnabled()
+
+
+def test_temps_d_entrainement_restant(fenetre):
+    page, e = fenetre.jouer, fenetre.jouer.moteur.etat
+    e.mode, e.message = "apprentissage", ""
+    for progres, reste, attendu in ((0.0, None, "Je démarre"), (0.2, 480, "Encore 8 min"), (0.95, 30, "Bientôt fini")):
+        e.progres, e.reste = progres, reste
+        page.tic()
+        assert attendu in page.etat.text()
+    e.mode = "repos"
