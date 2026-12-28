@@ -1,0 +1,133 @@
+"""Statistiques d'une session, calculées à partir des images et des touches."""
+import numpy as np
+
+from .touches import etiquette
+
+TRANCHES = 40
+GRILLE = 21  # la carte d'activité fait 21x21 cases (84 / 4)
+
+
+def _appuis(touches, segments):
+    """Matrice booléenne : True à l'instant où une touche passe de levée à enfoncée."""
+    avant = np.zeros_like(touches)
+    avant[1:] = touches[:-1]
+    avant[1:][segments[1:] != segments[:-1]] = 0
+    return (touches > 0) & (avant == 0)
+
+
+def _plus_longue_serie(masque, segments):
+    record = courante = 0
+    for i, v in enumerate(masque):
+        if i and segments[i] != segments[i - 1]:
+            courante = 0
+        courante = courante + 1 if v else 0
+        record = max(record, courante)
+    return record
+
+
+def analyser(images, touches, temps, segments, noms, certitude, ips):
+    n = len(images)
+    # Durée jouée : les pauses (fenêtre quittée) ne comptent pas.
+    pas = np.diff(temps, prepend=temps[0] - 1 / ips)
+    rupture = np.concatenate([[True], segments[1:] != segments[:-1]])
+    pas = np.where(rupture, 1 / ips, pas)
+    horloge = np.cumsum(pas)
+    duree = float(horloge[-1])
+
+    appuis = _appuis(touches, segments)
+    actif = touches.any(axis=1)
+
+    mouvement = np.zeros(n)
+    carte = np.zeros((GRILLE, GRILLE))
+    for d in range(1, n, 512):
+        f = min(n, d + 512)
+        diff = np.abs(images[d:f].astype(np.int16) - images[d - 1:f - 1])
+        diff[rupture[d:f]] = 0
+        mouvement[d:f] = diff.mean(axis=(1, 2)) / 255 * 100
+        carte += diff.reshape(f - d, GRILLE, 4, GRILLE, 4).mean(axis=(2, 4)).sum(axis=0)
+
+    nb = max(1, min(TRANCHES, int(duree // 2)))
+    tranche = np.minimum((horloge / duree * nb).astype(int), nb - 1)
+    secondes = np.bincount(tranche, pas, nb)
+    images_par = np.maximum(np.bincount(tranche, minlength=nb), 1)
+    par_minute = np.bincount(tranche, appuis.sum(axis=1), nb) / np.maximum(secondes, 1e-6) * 60
+
+    usage = [{"nom": nom, "appuis": int(appuis[:, i].sum()),
+              "tenue": round(float(touches[:, i].mean() * 100), 1)}
+             for i, nom in enumerate(noms) if touches[:, i].any()]
+    usage.sort(key=lambda t: -t["tenue"])
+
+    return {
+        "duree": round(duree, 1),
+        "images": n,
+        "ips": round(n / duree, 1),
+        "appuis": int(appuis.sum()),
+        "appuis_minute": round(float(appuis.sum() / duree * 60), 1),
+        "temps_actif": round(float(actif.mean() * 100), 1),
+        "pause_max": round(_plus_longue_serie(~actif, segments) * duree / n, 1),
+        "certitude": round(float(np.mean(certitude) * 100), 1) if len(certitude) else None,
+        "touches": usage,
+        "tranche_s": round(duree / nb, 2),
+        "chrono_appuis": [round(float(v), 1) for v in par_minute],
+        "chrono_mouvement": [round(float(v), 2) for v in np.bincount(tranche, mouvement, nb) / images_par],
+        "carte": (carte / max(carte.max(), 1e-9)).round(3).tolist(),
+    }
+
+
+def profil(sessions):
+    """Temps de maintien moyen (%) de chaque touche, pondéré par la durée des sessions."""
+    total = sum(s["images"] for s in sessions)
+    somme = {}
+    for s in sessions:
+        for t in s["touches"]:
+            somme[t["nom"]] = somme.get(t["nom"], 0) + t["tenue"] * s["images"]
+    return {n: v / total for n, v in somme.items()} if total else {}
+
+
+def ressemblance(a, b):
+    """0 à 100 : à quel point deux profils répartissent leurs touches pareil."""
+    sa, sb = sum(a.values()), sum(b.values())
+    if not sa or not sb:
+        return None
+    return round(100 * sum(min(a.get(n, 0) / sa, b.get(n, 0) / sb) for n in a.keys() | b.keys()))
+
+
+def format_duree(s):
+    s = int(round(s))
+    return f"{s // 60} min {s % 60:02d}" if s >= 60 else f"{s} s"
+
+
+def nombre(v, decimales=0):
+    return f"{v:.{decimales}f}".replace(".", ",")
+
+
+def remarques(s, autres):
+    """Quelques phrases tirées des chiffres. `autres` : sessions de l'autre joueur (humain/robot)."""
+    r = []
+    robot = s["auteur"] == "robot"
+    qui = "Le robot" if robot else "Tu"
+    if robot and s["images_humaines"]:
+        r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
+                 "il en tiendra compte au prochain entraînement.")
+    if not s["touches"]:
+        return r + [f"{qui} n'a touché à rien. Contemplatif." if robot else "Tu n'as touché à rien. Contemplatif."]
+    t = s["touches"][0]
+    r.append(f"Touche préférée : {etiquette(t['nom'])}, enfoncée {nombre(t['tenue'])} % du temps.")
+    c = s["chrono_appuis"]
+    if len(c) >= 4 and max(c) > 0:
+        i = int(np.argmax(c))
+        r.append(f"Moment le plus nerveux vers {format_duree(i * s['tranche_s'])} : "
+                 f"{nombre(c[i])} appuis par minute.")
+        q = max(1, len(c) // 4)
+        debut, fin = np.mean(c[:q]), np.mean(c[-q:])
+        if debut > 0 and abs(fin - debut) / debut >= 0.25:
+            r.append(f"Le rythme {'monte' if fin > debut else 'baisse'} de "
+                     f"{nombre(abs(fin - debut) / debut * 100)} % entre le début et la fin.")
+    if s["pause_max"] >= 5:
+        r.append(f"Plus longue période sans toucher à rien : {format_duree(s['pause_max'])}.")
+    if autres:
+        v = ressemblance(profil([s]), profil(autres))
+        if v is not None:
+            r.append(f"{'Le robot répartit ses touches comme toi' if robot else 'Répartition des touches proche du robot'}"
+                     f" à {v} %.")
+    return r

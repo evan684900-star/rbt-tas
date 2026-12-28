@@ -1,0 +1,132 @@
+import numpy as np
+import pytest
+from PIL import Image
+
+from robot import analyses, cerveau, experts, sessions
+from robot.touches import NOMS
+
+
+@pytest.fixture(autouse=True)
+def racine(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "RACINE", tmp_path)
+
+
+def fausse_partie(n=1500, graine=0):
+    """Un carré blanc à gauche ou à droite ; le joueur presse la flèche du même côté."""
+    h = np.random.default_rng(graine)
+    images = h.integers(0, 30, (n, 84, 84), np.uint8)
+    touches = np.zeros((n, len(NOMS)), np.uint8)
+    for i in range(n):
+        droite = (i // 20) % 2
+        images[i, 30:50, 60 * droite:60 * droite + 20] = 255
+        touches[i, NOMS.index("DROITE" if droite else "GAUCHE")] = 1
+    return images, touches, np.arange(n) / 15, np.ones(n, int)
+
+
+def sauver(jeu, auteur="humain", **k):
+    im, t, h, s = fausse_partie(**k)
+    return sessions.enregistrer(jeu, auteur, im, t, h, s, NOMS, np.array([]), Image.new("RGB", (64, 48)), 15)
+
+
+def test_nettoyer_nom():
+    assert sessions.nettoyer_nom('Mario: "3/4" ?') == "Mario 3 4"
+    assert sessions.nettoyer_nom("...") == "Mon jeu"
+    assert sessions.nettoyer_nom("con") == "_con"
+    assert sessions.nettoyer_nom("../../etc") == "etc"
+
+
+def test_analyse():
+    t = np.zeros((90, 2), np.uint8)
+    t[10:20, 0] = 1                   # un appui de 10 images
+    t[30, 1] = t[32, 1] = 1           # deux appuis brefs
+    im = np.zeros((90, 84, 84), np.uint8)
+    im[45:, :4, :4] = 255             # un seul coin de l'écran bouge
+    a = analyses.analyser(im, t, np.arange(90) / 15, np.ones(90, int), ["GAUCHE", "A"], np.array([]), 15)
+    assert a["duree"] == pytest.approx(6)
+    assert a["appuis"] == 3 and a["appuis_minute"] == pytest.approx(30)
+    assert a["touches"][0]["nom"] == "GAUCHE" and a["touches"][0]["appuis"] == 1
+    assert a["pause_max"] == pytest.approx(57 / 15, abs=0.1)
+    c = np.array(a["carte"])
+    assert c[0, 0] == 1 and c.sum() == 1
+
+
+def test_analyse_ignore_les_pauses():
+    t = np.ones((60, 1), np.uint8)
+    h = np.concatenate([np.arange(30) / 15, 100 + np.arange(30) / 15])
+    im = np.zeros((60, 84, 84), np.uint8)
+    im[30:] = 255
+    a = analyses.analyser(im, t, h, np.repeat([1, 2], 30), ["A"], np.array([]), 15)
+    assert a["duree"] == pytest.approx(4)
+    assert a["appuis"] == 2               # nouvelle période, nouvel appui
+    assert max(a["chrono_mouvement"]) == 0
+
+
+def test_ressemblance():
+    assert analyses.ressemblance({"A": 50}, {"A": 20}) == 100
+    assert analyses.ressemblance({"A": 50}, {"B": 50}) == 0
+    assert analyses.ressemblance({}, {"B": 50}) is None
+
+
+def test_pile_ne_franchit_pas_les_pauses():
+    p = cerveau.indices_pile(np.array([1, 1, 1, 2, 2]))
+    assert p[2].tolist() == [0, 0, 1, 2]
+    assert p[3].tolist() == [3, 3, 3, 3]
+
+
+def test_sessions_liste_et_suppression(tmp_path):
+    d = sauver("Jeu", n=100)
+    assert sessions.lister_jeux() == ["Jeu"]
+    assert [s["auteur"] for s in sessions.lister("Jeu")] == ["humain"]
+    with pytest.raises(ValueError):
+        sessions.supprimer(tmp_path)
+    sessions.supprimer(d)
+    assert sessions.lister("Jeu") == []
+
+
+def test_apprentissage():
+    sauver("Jeu")
+    c = cerveau.entrainer("Jeu", pas=300)
+    assert c.fidelite > 0.95
+    relu = cerveau.Cerveau.charger("Jeu")
+    im, *_ = fausse_partie(n=60, graine=9)
+    assert relu.decider(im[10:14])[0] == {"GAUCHE"}
+    assert relu.decider(im[30:34])[0] == {"DROITE"}
+
+
+def test_le_robot_n_apprend_pas_de_ses_propres_parties():
+    sauver("Jeu", auteur="robot")
+    with pytest.raises(cerveau.DonneesInsuffisantes):
+        cerveau.entrainer("Jeu")
+
+
+def test_trop_court():
+    sauver("Jeu", n=100)
+    with pytest.raises(cerveau.DonneesInsuffisantes):
+        cerveau.entrainer("Jeu")
+
+
+def test_les_corrections_servent_d_exemples():
+    im, t, h, s = fausse_partie()
+    humain = np.arange(len(im)) >= 750  # le joueur reprend la main à mi-partie
+    t[~humain] = 0
+    t[~humain, NOMS.index("ESPACE")] = 1  # bêtises du robot : à ne pas apprendre
+    sessions.enregistrer("Jeu", "robot", im, t, h, s, NOMS, np.array([0.5]), None, 15, humain)
+    noms, *_, controle, poids = cerveau.charger_exemples("Jeu")
+    assert noms == ["DROITE", "GAUCHE"]
+    assert not poids[:750].any() and not controle[:750].any()
+    assert poids[750:].max() == cerveau.POIDS_CORRECTION
+
+
+def test_arret_de_l_entrainement():
+    sauver("Jeu")
+    assert cerveau.entrainer("Jeu", stop=lambda: True) is None
+    assert cerveau.Cerveau.charger("Jeu") is None
+
+
+def test_bot_expert(tmp_path, monkeypatch):
+    f = tmp_path / "x.py"
+    f.write_text('NOM = "Mon jeu"\ndef decider(image):\n    return {"TOUCHE_BIDON"}\n', encoding="utf8")
+    monkeypatch.setattr(experts, "DOSSIER", tmp_path)
+    assert experts.trouver("Autre") is None
+    with pytest.raises(ValueError):
+        experts.charger("Mon jeu")(None)

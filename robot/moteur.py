@@ -1,0 +1,255 @@
+"""Les boucles qui tournent en arrière-plan : observer, apprendre, jouer.
+
+L'interface lit simplement `moteur.etat` plusieurs fois par seconde.
+"""
+import threading
+import time
+import traceback
+from collections import deque
+from dataclasses import dataclass, field
+
+import mss
+import numpy as np
+from PIL import Image
+
+from . import experts, sessions
+from .cerveau import PILE, Cerveau, DonneesInsuffisantes, entrainer
+from .systeme import creer_systeme
+from .touches import CLICS, NOMS
+
+IPS = 15
+TAILLE = 84
+MAX_MINUTES = 45  # au-delà, la session prendrait trop de mémoire
+
+
+@dataclass
+class Etat:
+    mode: str = "repos"         # repos, observation, apprentissage, jeu
+    message: str = ""
+    erreur: bool = False
+    main_humaine: bool = False  # le joueur a repris la main avec F9
+    en_pause: bool = False      # la fenêtre du jeu n'est pas au premier plan
+    duree: float = 0.0
+    appuis_minute: float = 0.0
+    touches: set = field(default_factory=set)
+    certitude: float | None = None
+    progres: float = 0.0
+    apercu: Image.Image | None = None
+    derniere_session: str | None = None
+    fini: int = 0               # augmente à chaque fin de tâche
+
+
+class Capteur:
+    def __init__(self):
+        self.mss = mss.mss()
+
+    def capturer(self, zone):
+        x, y, l, h = zone
+        brut = self.mss.grab({"left": x, "top": y, "width": l, "height": h})
+        return Image.frombytes("RGB", brut.size, brut.bgra, "raw", "BGRX")
+
+    @staticmethod
+    def reduire(image):
+        petite = image.resize((TAILLE, TAILLE), Image.Resampling.BILINEAR, reducing_gap=2.0)
+        return np.asarray(petite.convert("L"), np.uint8)
+
+
+class Moteur:
+    def __init__(self):
+        self.etat = Etat()
+        self._stop = threading.Event()
+        self._fil = None
+
+    @property
+    def occupe(self):
+        return self._fil is not None and self._fil.is_alive()
+
+    def arreter(self, attendre=False):
+        self._stop.set()
+        if attendre:
+            self.attendre()
+
+    def attendre(self):
+        if self._fil:
+            self._fil.join()
+
+    def observer(self, fenetre, jeu):
+        self._lancer("observation", self._boucle, fenetre, jeu, None)
+
+    def jouer(self, fenetre, jeu):
+        self._lancer("jeu", self._jouer, fenetre, jeu)
+
+    def jouer_expert(self, fenetre, jeu):
+        self._lancer("jeu", self._jouer_expert, fenetre, jeu)
+
+    def apprendre(self, jeu):
+        self._lancer("apprentissage", self._apprendre, jeu)
+
+    def _lancer(self, mode, cible, *args):
+        if self.occupe:
+            return
+        self._stop.clear()
+        self.etat = Etat(mode=mode, fini=self.etat.fini)
+
+        def tourner():
+            e = self.etat
+            try:
+                cible(*args)
+            except DonneesInsuffisantes as x:
+                e.message, e.erreur = str(x), True
+            except Exception as x:  # l'appli doit survivre et dire ce qui cloche
+                traceback.print_exc()
+                e.message, e.erreur = f"Aïe, une erreur : {x}", True
+            e.mode, e.touches = "repos", set()
+            e.fini += 1
+
+        self._fil = threading.Thread(target=tourner, daemon=True)
+        self._fil.start()
+
+    def _apprendre(self, jeu):
+        e = self.etat
+
+        def progres(part):
+            e.progres = part
+
+        c = entrainer(jeu, progres, self._stop.is_set)
+        e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
+                     f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %.")
+
+    def _jouer(self, fenetre, jeu):
+        cerveau = Cerveau.charger(jeu)
+        if cerveau is None:
+            raise DonneesInsuffisantes("Je n'ai encore rien appris sur ce jeu.")
+        pile = deque(maxlen=PILE)
+
+        def decider(image, petite, reprise):
+            if reprise:
+                pile.clear()
+            pile.append(petite)
+            while len(pile) < PILE:
+                pile.append(petite)
+            return cerveau.decider(np.stack(pile))
+
+        self._boucle(fenetre, jeu, decider)
+
+    def _jouer_expert(self, fenetre, jeu):
+        expert = experts.charger(jeu)
+        self._boucle(fenetre, jeu, lambda image, petite, reprise: (expert(np.asarray(image)), None))
+
+    def _boucle(self, fenetre, jeu, decider):
+        """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.
+
+        En jeu, F9 rend la main au joueur puis la reprend : ses corrections
+        servent ensuite d'exemples, pile là où le robot se trompait.
+        """
+        e, sys_, capteur = self.etat, creer_systeme(), Capteur()
+        images, touches, temps, segments, certitudes, humain = [], [], [], [], [], []
+        avant, f9_avant = set(), False
+        e.main_humaine = decider is None
+        recents = deque()
+        tenues, segment, en_cours, ecran = set(), 0, False, None
+        depart = prochain = time.perf_counter()
+        raison = ""
+
+        def relacher():
+            for t in list(tenues):
+                sys_.envoyer(t, False)
+            tenues.clear()
+
+        sys_.arret_demande()  # oublie un vieil appui sur F8 ou F9
+        sys_.reprise_enfoncee()
+        sys_.activer(fenetre)
+        try:
+            while not self._stop.is_set():
+                prochain += 1 / IPS
+                attente = prochain - time.perf_counter()
+                if attente > 0:
+                    time.sleep(attente)
+                else:
+                    prochain = time.perf_counter()
+                if sys_.arret_demande():
+                    break
+                if not sys_.existe(fenetre):
+                    raison = "La fenêtre du jeu s'est fermée. "
+                    break
+                zone = sys_.zone(fenetre)
+                if zone is None or not sys_.est_active(fenetre):
+                    # Jamais de touche lue ni envoyée en dehors du jeu.
+                    relacher()
+                    e.en_pause, e.touches, en_cours = True, set(), False
+                    continue
+                f9 = sys_.reprise_enfoncee()
+                if decider and f9 and not f9_avant:
+                    relacher()
+                    e.main_humaine = not e.main_humaine
+                    sys_.touches_enfoncees(NOMS)
+                f9_avant = f9
+                reprise = not en_cours
+                if not en_cours:
+                    en_cours, e.en_pause = True, False
+                    segment += 1
+                    avant = set()
+                    sys_.touches_enfoncees(NOMS)  # oublie ce qui a été tapé ailleurs
+
+                image = capteur.capturer(zone)
+                petite = capteur.reduire(image)
+                maintenant = time.perf_counter()
+                if decider:
+                    voulues, certitude = decider(image, petite, reprise)
+                if not e.main_humaine:
+                    if voulues & CLICS and not self._curseur_dans(sys_, zone):
+                        voulues -= CLICS
+                    # Le jeu a pu perdre le premier plan pendant la réflexion.
+                    if not sys_.est_active(fenetre) or self._stop.is_set():
+                        continue
+                    for t in tenues - voulues:
+                        sys_.envoyer(t, False)
+                    for t in voulues - tenues:
+                        sys_.envoyer(t, True)
+                    tenues.clear()
+                    tenues.update(voulues)
+                    if certitude is not None:
+                        certitudes.append(certitude)
+                        e.certitude = certitude
+                else:
+                    voulues = sys_.touches_enfoncees(NOMS)
+                    if voulues & CLICS and not self._curseur_dans(sys_, zone):
+                        voulues -= CLICS
+
+                images.append(petite)
+                touches.append([n in voulues for n in NOMS])
+                humain.append(e.main_humaine)
+                temps.append(maintenant - depart)
+                segments.append(segment)
+
+                recents.extend([maintenant] * len(voulues - avant))
+                while recents and recents[0] < maintenant - 10:
+                    recents.popleft()
+                avant = set(voulues)
+                e.touches = avant
+                e.duree = len(images) / IPS
+                e.appuis_minute = len(recents) * 60 / min(10, max(e.duree, 1))
+                if len(images) % 3 == 1:
+                    image.thumbnail((640, 640), Image.Resampling.BILINEAR, reducing_gap=1.5)
+                    e.apercu = image
+                    if ecran is None or len(images) % (IPS * 20) == 1:
+                        ecran = image
+                if len(images) >= MAX_MINUTES * 60 * IPS:
+                    raison = f"Limite de {MAX_MINUTES} minutes atteinte. "
+                    break
+        finally:
+            relacher()
+            if len(images) >= IPS * 2:
+                e.message = "Sauvegarde de la session…"
+                e.derniere_session = str(sessions.enregistrer(
+                    jeu, "robot" if decider else "humain", np.stack(images),
+                    np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
+                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain)))
+                e.message = raison + "Session enregistrée."
+            else:
+                e.message = raison + "Session trop courte, je ne la garde pas."
+
+    @staticmethod
+    def _curseur_dans(sys_, zone):
+        x, y = sys_.curseur()
+        return zone[0] <= x < zone[0] + zone[2] and zone[1] <= y < zone[1] + zone[3]
