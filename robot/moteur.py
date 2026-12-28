@@ -91,6 +91,9 @@ class Moteur:
     def garder(self, fenetre, jeu):
         self._lancer("jeu", self._garder, fenetre, jeu)
 
+    def chercher(self, fenetre, jeu, mission):
+        self._lancer("jeu", self._chercher, fenetre, jeu, mission)
+
     def apprendre(self, jeu):
         self._lancer("apprentissage", self._apprendre, jeu)
 
@@ -162,6 +165,21 @@ class Moteur:
         self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: g.decider(image, reprise), True, True)
         vus = ", ".join(f"{n} fois {nom}" for nom, n in g.alertes.items()) or "rien à signaler"
         self.etat.message += f" Garde terminée : {vus}."
+
+    def _chercher(self, fenetre, jeu, mission):
+        def decider(image, petite, reprise, lues):
+            if self.etat.main_humaine:
+                mission.pause()
+                self.etat.message = "À toi ! F9 pour que je reprenne la mission."
+                return set(), None, None
+            choix = mission.decider(image, reprise)
+            self.etat.message = mission.dit
+            if mission.resultat:
+                self._stop.set()
+            return choix
+
+        self._boucle(fenetre, jeu, decider, True)
+        self.etat.message = mission.resultat or "Mission interrompue."
 
     def _boucle(self, fenetre, jeu, decider, expert=False, en_garde=False):
         """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.

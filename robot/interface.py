@@ -8,10 +8,10 @@ from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, garde, infos, maj, objets, sessions, stockage
+from . import analyses, experts, garde, infos, maj, missions, objets, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -48,7 +48,7 @@ QPushButton#nav:hover { background: #1f1f1f; }
 QPushButton#nav:checked { background: #262626; font-weight: 600; }
 QComboBox { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox:focus { border-color: #84b9f3; }
-QLineEdit#cherche { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
+QLineEdit#cherche, QSpinBox { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox::drop-down { border: 0; width: 22px; }
 QComboBox QAbstractItemView { background: #262626; border: 1px solid #363636; selection-background-color: #1b64be; }
 QProgressBar { background: #0e2a4d; border: 0; border-radius: 4px; max-height: 8px; min-height: 8px; }
@@ -547,6 +547,57 @@ class DialogueStockage(QDialog):
                 self.table.setItem(y, x, QTableWidgetItem(t))
 
 
+class DialogueMission(QDialog):
+    """« Va me chercher tant de tel objet. »"""
+
+    def __init__(self, parent, catalogue):
+        super().__init__(parent)
+        self.setWindowTitle("Va chercher")
+        self.resize(460, 440)
+        self.catalogue = catalogue
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Va me chercher…", "soustitre"))
+        v.addWidget(texte("Place ton personnage à côté d'un stockage, fenêtres du jeu fermées et arme rangée, dans un "
+                          "endroit sans danger. Je prends des piles entières. F8 m'arrête à tout moment.", "doux", True))
+        self.cherche = QLineEdit()
+        self.cherche.setObjectName("cherche")
+        self.cherche.setPlaceholderText("Quel objet ? (par exemple : gras)")
+        self.cherche.textChanged.connect(lambda _: self.lister())
+        v.addWidget(self.cherche)
+        self.liste = QListWidget()
+        self.liste.currentRowChanged.connect(lambda k: self.ok.setEnabled(k >= 0))
+        v.addWidget(self.liste, 1)
+        ligne = QHBoxLayout()
+        ligne.addWidget(texte("Combien ?", "doux"))
+        self.combien = QSpinBox()
+        self.combien.setRange(1, 9999)
+        self.combien.setValue(12)
+        ligne.addWidget(self.combien)
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        self.ok = bouton("Vas-y !", self.accept, "principal")
+        ligne.addWidget(self.ok)
+        v.addLayout(ligne)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        self.lister()
+
+    def lister(self):
+        self.liste.clear()
+        t = self.cherche.text().strip()
+        for o in self.catalogue.nommes(t) if t else sorted(self.catalogue.objets.values(), key=lambda o: o.nom.lower()):
+            i = QListWidgetItem(o.nom)
+            i.setData(Qt.ItemDataRole.UserRole, o)
+            self.liste.addItem(i)
+        self.liste.setCurrentRow(0 if t and self.liste.count() else -1)
+        self.ok.setEnabled(self.liste.currentRow() >= 0)
+
+    def choix(self):
+        return self.liste.currentItem().data(Qt.ItemDataRole.UserRole), self.combien.value()
+
+
 class Ecran(QLabel):
     """Aperçu du jeu, redimensionné sans déformer."""
 
@@ -602,6 +653,8 @@ class PageJouer(QWidget):
         ligne.addWidget(self.b_garde)
         self.b_stock = bouton("Lire un stockage (TC2)", self.lire_stockage)
         ligne.addWidget(self.b_stock)
+        self.b_mission = bouton("Va chercher (TC2)", self.va_chercher)
+        ligne.addWidget(self.b_mission)
         choix.corps.addLayout(ligne)
         v.addWidget(choix)
 
@@ -735,6 +788,7 @@ class PageJouer(QWidget):
         self.b_zones.setEnabled(libre and fen and jeu)
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
+        self.b_mission.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -748,20 +802,39 @@ class PageJouer(QWidget):
     def regler_garde(self):
         self._photographier(500, self._choisir_garde)
 
-    def lire_stockage(self):
+    def _preparer_tc2(self):
+        """Charge les images du jeu. Renvoie False si le joueur n'a pas indiqué où il est installé."""
+        if self.lecteur_stock is not None:
+            return True
         dossier = objets.trouver_jeu()
         if dossier is None:
             choix = QFileDialog.getExistingDirectory(self, "Où est installé Territory Control 2 ?")
             if not choix:
-                return
+                return False
             if not objets.est_le_jeu(choix):
                 QMessageBox.warning(self, "Pas le bon dossier", "Je n'y trouve pas le jeu. Dans Steam : clic droit sur "
                                     "le jeu, Gérer, Parcourir les fichiers locaux.")
-                return
+                return False
             objets.retenir_jeu(choix)
             dossier = Path(choix)
-        if self.lecteur_stock is None:
-            self.lecteur_stock = stockage.Lecteur(objets.Catalogue(dossier))
+        self.lecteur_stock = stockage.Lecteur(objets.Catalogue(dossier))
+        self.reperage = missions.Reperage(dossier)
+        return True
+
+    def va_chercher(self):
+        if not self._preparer_tc2():
+            return
+        d = DialogueMission(self.window(), self.lecteur_stock.catalogue)
+        if d.exec():
+            self.reperage.zoom = None  # la caméra a pu bouger depuis la dernière fois
+            objet, combien = d.choix()
+            self.moteur.chercher(self.fenetres.currentData(), self.nom_jeu(), missions.Mission(
+                self.reperage, self.lecteur_stock, objet, combien, missions.touches_marche(self.nom_jeu())))
+            self.boutons()
+
+    def lire_stockage(self):
+        if not self._preparer_tc2():
+            return
         self._photographier(500, lambda image: DialogueStockage(self.window(), self.nom_jeu(), self.lecteur_stock, image,
                                                                 self._photographier).exec())
 

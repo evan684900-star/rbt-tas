@@ -76,7 +76,17 @@ cherche un objet, en français si la traduction est installée.
 - Il ne voit que ce qui est affiché : relis un stockage quand son contenu a changé.
 - Il lit bien à la taille normale ou doublée de l'interface du jeu, mal aux tailles intermédiaires.
 - Quelques objets ont exactement la même image (tabac et opium, certaines munitions) : il les laisse de côté.
-- Il ne va pas encore chercher les objets tout seul.
+
+### « Va me chercher 12 mottes de gras »
+
+Place ton personnage à côté d'un stockage, dans un endroit sans danger, puis clique sur **Va chercher (TC2)**, choisis
+l'objet et la quantité. Le robot marche jusqu'aux bâtiments, les ouvre avec `E`, lit ce qu'il y a dedans et prend
+l'objet avec Maj + clic gauche. S'il ne trouve rien, il explore quelques secondes de chaque côté.
+
+- Il prend des **piles entières**, donc parfois plus que demandé.
+- Il se déplace à plat et saute les petits obstacles : pas d'échelles, pas d'étages.
+- Il garde les objets sur lui : il ne les dépose pas encore dans le four.
+- `F8` l'arrête, `F9` te rend la main.
 
 ## Deux sortes de joueurs
 

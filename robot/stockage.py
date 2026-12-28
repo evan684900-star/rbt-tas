@@ -33,7 +33,12 @@ class Case:
 
 
 def trouver_cases(image):
-    """Zones des cases visibles, ligne par ligne."""
+    """Zones des cases du plus grand groupe visible, ligne par ligne."""
+    return max(trouver_blocs(image), key=len, default=[])
+
+
+def trouver_blocs(image):
+    """Groupes de cases voisines visibles à l'écran (stockage, inventaire, barre d'objets…)."""
     a = np.asarray(image.convert("RGB")).astype(np.int16)
     haut = a.max(axis=2)
     cadre = (haut >= 95) & (haut < 175) & (a[..., 1] >= a[..., 0]) & (a[..., 1] >= a[..., 2] + 5)
@@ -44,7 +49,6 @@ def trouver_cases(image):
         return []
     cote = int(np.median([c[2] for c in carres]))
     pas = cote * PAS / COTE
-    # L'écran montre aussi d'autres cases (barre d'objets…) : on garde le plus grand bloc de cases voisines.
     reste, blocs = [c for c in carres if abs(c[2] - cote) <= 1], []
     while reste:
         x0, y0, _ = reste.pop()
@@ -59,9 +63,10 @@ def trouver_cases(image):
                     bloc.add(case)
                     a_voir.append(case)
         blocs.append((x0, y0, bloc))
-    x0, y0, bloc = max(blocs, key=lambda b: len(b[2]))
-    if len(bloc) < 4:
-        return []
+    return [_completer(*b, pas, cote) for b in blocs if len(b[2]) >= 4]
+
+
+def _completer(x0, y0, bloc, pas, cote):
     # Un nombre très large déborde sur le cadre et masque sa case : ses voisines la trahissent.
     lignes, colonnes = [l for l, _ in bloc], [c for _, c in bloc]
     toutes = {(l, c) for l in range(min(lignes), max(lignes) + 1) for c in range(min(colonnes), max(colonnes) + 1)
