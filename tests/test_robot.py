@@ -299,6 +299,26 @@ def test_carte_de_visee():
     assert np.abs(retour.numpy() - xy.numpy()).max() < 0.015
 
 
+def test_curseur_stable():
+    """Deux cibles presque aussi tentantes et du bruit : le curseur en choisit une et ne tremble pas."""
+    r = np.random.default_rng(0)
+    deux = cerveau.cible_visee(cerveau.torch.tensor([[0.2, 0.5], [0.8, 0.5]]))
+    cartes = [(deux[0] * r.uniform(0.8, 1.2) + deux[1] * r.uniform(0.8, 1.2)).clamp(min=1e-9).log()[None] for _ in range(60)]
+    c = cerveau.Cerveau(["CLIC_G"], cerveau.reseau(1, 0), np.array([0.5], np.float32), visee=cerveau.Visee())
+    pile = np.zeros((4, 84, 84), np.uint8)
+
+    def suivre(suite):
+        points = []
+        for carte in suite:
+            c.visee.forward = lambda x, carte=carte: carte
+            points.append(c._suivre(pile, set()))
+        return np.array(points)
+
+    assert np.ptp(suivre(cartes), axis=0).max() < 0.01
+    nette = cerveau.cible_visee(cerveau.torch.tensor([[0.5, 0.2]])).clamp(min=1e-9).log()
+    assert np.abs(suivre([nette] * 8)[-1] - (0.5, 0.2)).max() < 0.04  # une vraie nouvelle cible, il y va
+
+
 def test_apprendre_a_viser():
     """Une cible claire se promène, le joueur garde le curseur dessus."""
     r = np.random.default_rng(3)

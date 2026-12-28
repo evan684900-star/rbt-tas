@@ -142,6 +142,7 @@ class Moteur:
         def decider(image, petite, reprise, lues):
             if reprise:
                 pile.clear()
+                cerveau.oublier()
             pile.append(petite)
             while len(pile) < PILE:
                 pile.append(petite)

@@ -53,6 +53,9 @@ class Reseau(nn.Sequential):
 
 reseau = Reseau
 NB_TRAITS = 5
+MEMOIRE = 0.7       # part des images d'avant dans le choix du point visé : la main ne tremble pas
+BOUGER = 0.03       # en dessous de cet écart, on laisse le curseur tranquille
+CONVAINCRE = 2.0    # une autre cible doit être deux fois plus convaincante pour qu'on y saute
 CASES = 22          # la carte de visée fait 22x22 cases
 PAS_CASE = 4 / 84   # taille d'une case, en fraction de la fenêtre
 
@@ -247,7 +250,12 @@ class Cerveau:
         # On les presse aussi souvent que le joueur dans la même situation.
         self.rythmes = rythmes or {}
         self.elan, self.reste = {}, {}
+        self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
+
+    def oublier(self):
+        """À appeler quand la partie reprend ailleurs : l'ancienne cible ne compte plus."""
+        self.chaleur, self.cible, self.clics = None, None, set()
 
     @staticmethod
     def chemin(jeu) -> Path:
@@ -313,7 +321,32 @@ class Cerveau:
         for a, b in OPPOSEES:
             if a in choix and b in choix:
                 choix.discard(a if marge[a] < marge[b] else b)
-        return choix, float(np.abs(2 * p - 1).mean()), tuple(self.viser(pile[None])[0]) if self.visee else None
+        return choix, float(np.abs(2 * p - 1).mean()), self._suivre(pile, choix & CLICS) if self.visee else None
+
+    @torch.inference_mode()
+    def _suivre(self, pile, clics):
+        """Point visé, stable d'une image à l'autre, sauf au moment de cliquer où seule compte l'image présente."""
+        carte = self.visee(torch.from_numpy(pile[None]).to(APPAREIL).float() / 255)
+        p = torch.softmax(carte, dim=1)
+        self.chaleur = p if self.chaleur is None else MEMOIRE * self.chaleur + (1 - MEMOIRE) * p
+        point = lire_visee((self.chaleur + 1e-9).log()).cpu().numpy()[0]
+        if self.cible is None:
+            self.cible = point
+        ecart = np.hypot(*(point - self.cible))
+        if ecart > BOUGER and (ecart < 0.1 or self._attrait(self.chaleur, point) > CONVAINCRE * self._attrait(self.chaleur, self.cible)):
+            self.cible = point
+        if clics - self.clics:
+            present = lire_visee(carte).cpu().numpy()[0]
+            if np.hypot(*(present - self.cible)) < 0.1 or self._attrait(p, present) > CONVAINCRE * self._attrait(p, self.cible):
+                self.cible = present
+        self.clics = clics
+        return tuple(self.cible)
+
+    @staticmethod
+    def _attrait(carte, xy):
+        """Part de la carte de visée qui se trouve autour de ce point."""
+        x, y = np.clip(np.round(np.asarray(xy) * 21).astype(int), 0, CASES - 1)
+        return float(carte.view(CASES, CASES)[max(0, y - 1): y + 2, max(0, x - 1): x + 2].sum())
 
 
 def _varier(x, marge=3):
