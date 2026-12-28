@@ -96,6 +96,7 @@ parfois la grande porte. Il ne sait pas finir le jeu.
 - Il gère le clavier (flèches, lettres, chiffres, Espace, Entrée, Maj, Ctrl, Tab), la souris et ses deux clics.
   Pas la molette, pas la manette, ni les jeux en vue subjective, où le curseur est caché.
 - Pour viser, il voit l'écran en tout petit : il vise bien les grosses cibles, moins les détails.
+  Il se repère surtout à ce qui bouge : si toute l'image défile, il vise moins bien.
 - La fenêtre du jeu doit rester visible : il regarde l'écran, comme toi.
 - Si le jeu tourne en administrateur, lance aussi `lancer.bat` en administrateur.
 - Les touches ne sont lues que quand la fenêtre du jeu est au premier plan. Tout reste sur ton PC,

@@ -19,6 +19,7 @@ UN_BLOC_SUR = 6
 MIN_IMAGES = 450    # environ 30 s de jeu
 MIN_APPUIS = 2
 POIDS_CORRECTION = 3.0
+PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -72,6 +73,8 @@ class Visee(nn.Module):
 
     def forward(self, x):
         b, _, h, l = x.shape
+        # On lui montre surtout ce qui bouge : sinon il apprend le décor par cœur et vise à côté dès qu'il change.
+        x = torch.cat([x[:, -1:], (x[:, 1:] - x[:, :-1]) * 3], dim=1)
         axe = torch.linspace(-1, 1, h, device=x.device)
         reperes = torch.stack(torch.meshgrid(axe, axe, indexing="ij")).expand(b, 2, h, l)
         a = torch.relu(self.fin(torch.cat([x, reperes], dim=1)))
@@ -134,19 +137,26 @@ def _f1(proba, vrai, seuil):
 
 
 def _regler_seuils(proba, vrai):
-    """Seuil de déclenchement de chaque touche, et note de fidélité (F1 moyen, 0 à 1)."""
+    """Seuil de déclenchement et note (F1, 0 à 1, NaN si jamais vue) de chaque touche."""
     grille = np.arange(0.1, 0.95, 0.05)
     seuils, notes = [], []
     for k in range(vrai.shape[1]):
         if not vrai[:, k].any():
             seuils.append(0.5)
+            notes.append(np.nan)
             continue
         f = [_f1(proba[:, k], vrai[:, k], s) for s in grille]
         meilleur = max(f)
         # au milieu du plateau des meilleurs seuils : plus stable
         seuils.append(float(np.mean(grille[np.array(f) >= meilleur - 1e-9])))
         notes.append(meilleur)
-    return np.array(seuils, dtype=np.float32), float(np.mean(notes)) if notes else 0.0
+    return np.array(seuils, dtype=np.float32), np.array(notes)
+
+
+def _duree_appui(tenue):
+    """Longueur moyenne d'un appui, en images."""
+    debuts = tenue & ~np.concatenate([[False], tenue[:-1]])
+    return max(1, round(tenue.sum() / max(debuts.sum(), 1)))
 
 
 def essais_remplaces(images, touches, humain):
@@ -228,11 +238,15 @@ def charger_exemples(jeu):
 
 class Cerveau:
     def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=(),
-                 visee=None, precision=None):
+                 visee=None, precision=None, rythmes=None):
         self.noms, self.net, self.seuils = noms, net.to(APPAREIL).eval(), seuils
         self.fidelite, self.images_vues = fidelite, images_vues
         self.noms_infos, self.maxis = list(noms_infos), list(maxis)
         self.visee = visee.to(APPAREIL).eval() if visee else None  # None : jeu sans souris
+        # Touches au moment imprévisible (un clic de tir, un saut) : {nom: (durée d'appui, équilibrage)}.
+        # On les presse aussi souvent que le joueur dans la même situation.
+        self.rythmes = rythmes or {}
+        self.elan, self.reste = {}, {}
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
     @staticmethod
@@ -253,7 +267,8 @@ class Cerveau:
             visee = Visee()
             visee.load_state_dict(d["visee"])
         return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"],
-                   noms_infos, d.get("maxis", []), visee, d.get("precision"))
+                   noms_infos, d.get("maxis", []), visee, d.get("precision"),
+                   d.get("rythmes"))
 
     def sauver(self, jeu):
         f = self.chemin(jeu)
@@ -261,7 +276,8 @@ class Cerveau:
         torch.save({"noms": self.noms, "poids": self.net.state_dict(), "seuils": self.seuils.tolist(),
                     "fidelite": self.fidelite, "images_vues": self.images_vues,
                     "noms_infos": self.noms_infos, "maxis": self.maxis,
-                    "visee": self.visee.state_dict() if self.visee else None, "precision": self.precision}, tmp)
+                    "visee": self.visee.state_dict() if self.visee else None, "precision": self.precision,
+                    "rythmes": self.rythmes}, tmp)
         tmp.replace(f)
 
     @torch.inference_mode()
@@ -281,6 +297,18 @@ class Cerveau:
         valeurs = [np.nan if (lues or {}).get(n) is None else lues[n] for n in self.noms_infos]
         p = self.probabilites(pile[None], np.array([valeurs], np.float32))[0]
         choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= s}
+        for n, (duree, equilibre) in self.rythmes.items():
+            v = float(p[self.noms.index(n)])
+            v = min(v / (v + equilibre * (1 - v)), 0.95)  # vraie fréquence, sans l'équilibrage de l'entraînement
+            self.elan[n] = self.elan.get(n, 0.5) + v / (1 - v) / duree
+            if self.reste.get(n, 0) <= 0 and self.elan[n] >= 1:
+                self.elan[n], self.reste[n] = 0.0, duree
+            if self.reste.get(n, 0) > 0:
+                self.reste[n] -= 1
+                self.elan[n] = 0.0
+                choix.add(n)
+            else:
+                choix.discard(n)
         marge = dict(zip(self.noms, p - self.seuils))
         for a, b in OPPOSEES:
             if a in choix and b in choix:
@@ -322,12 +350,19 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
 
     # La souris ne s'apprend que si le joueur s'en est vraiment servi.
     vise = np.isfinite(ex.souris).all(axis=1)
-    bouge = ex.souris[vise & (poids > 0)]
-    if len(bouge) >= MIN_IMAGES // 2 and bouge.std(axis=0).max() > 0.02:
-        cerveau.visee = (ancien.visee if ancien and ancien.visee else Visee()).to(APPAREIL).train()
-    # Viser juste compte surtout quand on clique.
     clics = [k for k, nom in enumerate(noms) if nom in CLICS]
-    poids_visee = np.where(vise, 1.0, 0.0) * (1 + 2 * touches[:, clics].any(axis=1)) if clics else vise * 1.0
+    clique = touches[:, clics].any(axis=1)
+    # Une souris posée là par hasard n'apprend rien : seuls comptent ses mouvements et l'approche d'un clic.
+    pas_souris = np.hypot(*np.diff(ex.souris, axis=0, prepend=ex.souris[:1]).T)
+    utile = np.nan_to_num(pas_souris) > 0.002
+    for k in range(8):
+        utile[:len(utile) - k] |= clique[k:]
+    poids_visee = poids * (vise & utile) * (1 + 2 * clique)
+    i_vise = np.flatnonzero(poids_visee)
+    bouge = ex.souris[vise & (poids > 0)]
+    if len(i_vise) and len(bouge) >= MIN_IMAGES // 2 and bouge.std(axis=0).max() > 0.02:
+        cerveau.visee = (ancien.visee if ancien and ancien.visee else Visee()).to(APPAREIL).train()
+        tirage_visee = poids_visee[i_vise] / poids_visee[i_vise].sum()
 
     freq = touches[i_app].mean(axis=0)
     equilibre = np.clip((1 - freq) / np.maximum(freq, 1e-3), 1, 3)
@@ -353,13 +388,12 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             v = np.where(hasard.random((LOT, len(noms_infos))) < 0.1, np.nan, lues[idx])
             t = torch.from_numpy(traits(v, maxis)).to(APPAREIL)
         opt.zero_grad()
-        x, decalage = _varier(x)
-        total = perte(net(x, t), y)
+        total = perte(net(_varier(x)[0], t), y)
         if cerveau.visee:
-            xy = torch.from_numpy(np.nan_to_num(ex.souris[idx])).to(APPAREIL) + decalage
-            p = torch.from_numpy(poids_visee[idx]).to(APPAREIL).float()
-            ecart = -(cible_visee(xy) * torch.log_softmax(cerveau.visee(x), dim=1)).sum(dim=1)
-            total = total + 0.3 * (ecart * p).sum() / p.sum().clamp(min=1)
+            idx = hasard.choice(i_vise, LOT, p=tirage_visee)
+            x, decalage = _varier(torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255, marge=10)
+            xy = torch.from_numpy(ex.souris[idx]).to(APPAREIL) + decalage
+            total = total - (cible_visee(xy) * torch.log_softmax(cerveau.visee(x), dim=1)).sum(dim=1).mean()
         total.backward()
         opt.step()
         fait += 1
@@ -370,13 +404,17 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     if len(i_ctl):
         proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]], lues[i_ctl[d:d + 256]])
                                 for d in range(0, len(i_ctl), 256)])
-        cerveau.seuils, cerveau.fidelite = _regler_seuils(proba, touches[i_ctl] > 0)
+        cerveau.seuils, notes = _regler_seuils(proba, touches[i_ctl] > 0)
+        # Les clics au rythme du joueur n'ont pas à tomber pile sur les siens : ils ne comptent pas dans la note.
+        nettes = notes[notes >= PREVISIBLE]
+        cerveau.fidelite = float(nettes.mean()) if len(nettes) else None
+        cerveau.rythmes = {nom: (_duree_appui(touches[:, k] > 0), float(equilibre[k]))
+                           for k, nom in enumerate(noms) if notes[k] < PREVISIBLE}
     if cerveau.visee:
         cerveau.visee.eval()
         i = np.flatnonzero(controle & vise)
         # Sans rien à viser, le curseur traîne n'importe où : seuls les clics disent s'il vise juste.
-        au_clic = i[touches[i][:, clics].any(axis=1)] if clics else i[:0]
-        i = au_clic if len(au_clic) >= 5 else i
+        i = i[clique[i]] if clique[i].sum() >= 5 else i[utile[i]]
         if len(i):
             vues = np.concatenate([cerveau.viser(images[piles[i[d:d + 256]]]) for d in range(0, len(i), 256)])
             cerveau.precision = float(np.median(np.hypot(*(vues - ex.souris[i]).T)))

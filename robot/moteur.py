@@ -122,7 +122,7 @@ class Moteur:
 
         c = entrainer(jeu, progres, self._stop.is_set)
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
-                     f"J'ai appris ! Fidélité à ton style : {c.fidelite * 100:.0f} %."
+                     "J'ai appris !" + ("" if c.fidelite is None else f" Fidélité à ton style : {c.fidelite * 100:.0f} %.")
                      + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else "")
                      + (f" Je vise à {c.precision * 100:.0f} % de l'écran près." if c.precision is not None else "")
                      + (f" Coups reçus étudiés : {c.coups}." if c.coups else ""))

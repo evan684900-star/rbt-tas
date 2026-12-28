@@ -2,11 +2,12 @@
 cd /d "%~dp0"
 title RBT-TAS
 rem Tout le bloc est lu d'un coup : la mise a jour peut remplacer ce fichier sans le casser.
+rem Pas de chemin complet dedans : un dossier "rbt-tas (1)" fermerait la parenthese.
 if not defined RBT_MAJ if exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" robot\maj.py
   if errorlevel 10 (
     set RBT_MAJ=1
-    start "RBT-TAS" cmd /c ""%~f0""
+    start "RBT-TAS" cmd /c lancer.bat
     exit /b 0
   )
 )

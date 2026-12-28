@@ -614,7 +614,8 @@ class PageJouer(QWidget):
             t = f"{format_duree(vues / IPS)} de jeu à étudier."
             if self.a_un_cerveau:
                 c = Cerveau.charger(jeu)
-                t += f"\nFidélité à ton style : {c.fidelite * 100:.0f} %."
+                if c.fidelite is not None:
+                    t += f"\nFidélité à ton style : {c.fidelite * 100:.0f} %."
                 if c.images_vues < vues:
                     t += "\nDu nouveau l'attend : entraîne-le !"
         else:

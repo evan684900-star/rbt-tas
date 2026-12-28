@@ -320,3 +320,17 @@ def test_apprendre_a_viser():
 def test_pas_de_souris_dans_un_jeu_au_clavier():
     sauver("Jeu")
     assert cerveau.entrainer("Jeu", pas=20).visee is None
+
+
+def test_cliquer_au_rythme_du_joueur():
+    """Des clics au hasard, 10 % du temps : impossible à prévoir, mais il doit en faire à peu près autant."""
+    im, t, h, s = fausse_partie()
+    r = np.random.default_rng(5)
+    for k in np.flatnonzero(r.random(len(im)) < 0.05):
+        t[k: k + 2, NOMS.index("CLIC_G")] = 1
+    sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15)
+    cerveau.entrainer("Jeu", pas=300)
+    c = cerveau.Cerveau.charger("Jeu")
+    assert list(c.rythmes) == ["CLIC_G"]
+    part = np.mean(["CLIC_G" in c.decider(im[k: k + 4])[0] for k in range(600)])
+    assert 0.03 < part < 0.25
