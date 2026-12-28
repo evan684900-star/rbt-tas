@@ -11,6 +11,11 @@ import numpy as np
 from PIL import Image
 
 NOM = "Nétherion"
+# Les commandes d'origine du jeu : chaque bouton Xbox et la touche qui fait la même chose.
+# Vision est sur la touche physique Q d'un clavier américain, donc A sur un clavier français.
+MANETTE = {"STICK_GAUCHE": "GAUCHE", "STICK_DROITE": "DROITE", "STICK_HAUT": "HAUT", "STICK_BAS": "BAS", "STICK_FOND": "MAJ",
+           "A": "ESPACE", "B": "L", "X": "J", "Y": "E", "LB": "F", "RB": "R", "LT": "C", "RT": "A",
+           "L3": "MAJ", "R3": "G", "SELECT": "TAB", "START": None}
 
 
 def echelles(h, l):

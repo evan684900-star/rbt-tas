@@ -1,6 +1,7 @@
 """Bots experts : une stratégie écrite sur mesure pour un jeu (dossier experts/)."""
 import ast
 import importlib.util
+import unicodedata
 from pathlib import Path
 
 from .touches import TOUCHES
@@ -20,9 +21,14 @@ def _nom(fichier):
     return None
 
 
+def _simple(texte):
+    """Sans accents ni majuscules."""
+    return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)).lower()
+
+
 def trouver(jeu):
-    """Le nom du profil doit contenir NOM (« Nétherion - Google Chrome » convient)."""
-    return next((f for f in sorted(DOSSIER.glob("*.py")) if (_nom(f) or "\0").lower() in jeu.lower()), None)
+    """Le nom du profil doit contenir NOM (« Nétherion - Google Chrome » et « netherion » conviennent)."""
+    return next((f for f in sorted(DOSSIER.glob("*.py")) if _simple(_nom(f) or "\0") in _simple(jeu)), None)
 
 
 def _module(f):
@@ -37,6 +43,12 @@ def jauge_vie(jeu, taille):
     f = trouver(jeu)
     lire = getattr(_module(f), "jauge_vie", None) if f else None
     return Jauge(*lire(*taille)) if lire else None
+
+
+def manette(jeu):
+    """{bouton: touche} : les commandes d'origine du jeu, si on les connaît."""
+    f = trouver(jeu)
+    return dict(getattr(_module(f), "MANETTE", {})) if f else {}
 
 
 def connait_la_vie(jeu):

@@ -659,6 +659,8 @@ class DialogueManette(QDialog):
         v.addWidget(texte("Moi, je joue au clavier. Dis-moi quelle touche du jeu fait la même chose que chaque bouton : quand tu me "
                           "montreras une partie à la manette, je noterai ces touches. Appuie sur un bouton pour le repérer. "
                           "Je ne lis pas le stick droit.", "doux", True))
+        if experts.manette(jeu):
+            v.addWidget(texte("Je connais les commandes d'origine de ce jeu : tout est déjà réglé, sauf si tu les as changées.", "", True))
         self.vue = texte("", "", True)
         v.addWidget(self.vue)
         g = QGridLayout()

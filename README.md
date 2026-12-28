@@ -75,6 +75,7 @@ Le robot joue toujours au clavier et à la souris, mais il peut apprendre d'une 
 2. Choisis, pour chaque bouton, la touche du clavier qui fait la même chose **dans ce jeu**, puis **Enregistrer**.
 3. Montre-lui une nouvelle partie avec **Regarde-moi jouer**.
 
+- Pour Nétherion, tout est déjà réglé (clavier français) : il suffit que le profil contienne `Nétherion`.
 - Le jeu doit pouvoir se jouer au clavier.
 - Il lui faut une manette Xbox, ou une autre que Windows voit comme une manette Xbox. Le stick droit n'est pas lu.
 - Une partie à la manette enregistrée avant ce réglage ne contient aucun bouton : elle est ignorée à l'entraînement.

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from robot import cerveau, interface, manette, sessions
+from robot.touches import NOMS
 from test_interface import fenetre, partie  # noqa: F401
 from test_moteur import attendre, jeu  # noqa: F401
 
@@ -27,10 +28,21 @@ def pad(monkeypatch):
 
 
 def test_lire_l_etat():
-    assert manette.commandes(0x1000 | 0x8, 0, 255, -30000, 5000) == {"A", "DROITE", "RT", "STICK_GAUCHE"}
+    assert manette.commandes(0x1000 | 0x8, 0, 255, -30000, 5000) == {"A", "DROITE", "RT", "STICK_GAUCHE", "STICK_FOND"}
     assert manette.commandes(0, 20, 20, 6000, -6000) == set()  # stick au repos, un peu décentré
     m = manette.Manette()  # la vraie bibliothèque sur Windows, sans manette
     assert m.tenues() is None and m.tenues() is None
+
+
+def test_netherion_est_deja_regle(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "RACINE", tmp_path)
+    t = manette.charger("netherion")  # même sans l'accent
+    assert manette.traduire(manette.commandes(0x4000, 0, 0, 32767, 0), t) == {"DROITE", "MAJ", "J"}
+    assert manette.traduire(manette.commandes(0, 0, 0, 20000, 0), t) == {"DROITE"}  # il marche
+    assert all(v is None or v in NOMS for v in t.values()) and set(t) == set(manette.COMMANDES)
+    manette.sauver("netherion", {**t, "X": "K"})
+    assert manette.charger("netherion")["X"] == "K"
+    assert manette.charger("Autre jeu")["X"] == "E"
 
 
 def test_debranchee_puis_rebranchee(monkeypatch):
