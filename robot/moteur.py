@@ -12,11 +12,11 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import experts, sessions
+from . import experts, infos, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
-from .vie import Jauge, coups
+from .vie import coups
 
 TAILLE = 84
 OUPS = 3 * IPS      # F2 efface les 3 dernières secondes
@@ -32,7 +32,7 @@ class Etat:
     main_humaine: bool = False  # le joueur a repris la main avec F9
     oups: float = 0.0           # secondes marquées comme ratées
     coups: int | None = None    # coups reçus, None si la barre de vie n'est pas réglée
-    vie: float | None = None    # part de la vie maximale
+    infos: list = field(default_factory=list)  # [(zone, valeur ou None)] lues à l'écran
     en_pause: bool = False      # la fenêtre du jeu n'est pas au premier plan
     duree: float = 0.0
     appuis_minute: float = 0.0
@@ -129,19 +129,19 @@ class Moteur:
             raise DonneesInsuffisantes("Je n'ai encore rien appris sur ce jeu.")
         pile = deque(maxlen=PILE)
 
-        def decider(image, petite, reprise):
+        def decider(image, petite, reprise, lues):
             if reprise:
                 pile.clear()
             pile.append(petite)
             while len(pile) < PILE:
                 pile.append(petite)
-            return cerveau.decider(np.stack(pile))
+            return cerveau.decider(np.stack(pile), lues)
 
         self._boucle(fenetre, jeu, decider)
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
-        self._boucle(fenetre, jeu, lambda image, petite, reprise: (expert(np.asarray(image)), None), True)
+        self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None), True)
 
     def _boucle(self, fenetre, jeu, decider, expert=False):
         """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.
@@ -151,7 +151,7 @@ class Moteur:
         """
         e, sys_, capteur = self.etat, creer_systeme(), Capteur()
         images, touches, temps, segments, certitudes, humain, rates = [], [], [], [], [], [], []
-        jauge, vies, film, vues = Jauge.charger(sessions.fichier_vie(jeu)), [], deque(maxlen=IPS), []
+        lecteur, zone_vie, lectures, film, vues = None, None, [], deque(maxlen=IPS), []
         avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
         e.main_humaine = decider is None
         recents = deque()
@@ -214,12 +214,14 @@ class Moteur:
 
                 image = capteur.capturer(zone)
                 petite = capteur.reduire(image)
-                if not images and jauge is None:
-                    jauge = experts.jauge_vie(jeu, image.size)
-                valeur = jauge.lire(image) if jauge else None
+                if lecteur is None:
+                    lecteur = infos.Lecteur(infos.a_surveiller(jeu, image.size))
+                    zone_vie = next((z for z in lecteur.zones if z.role == "vie"), None)
+                lues = lecteur.lire(image)
+                e.infos = [(z, lues[z.nom]) for z in lecteur.zones]
                 maintenant = time.perf_counter()
                 if decider:
-                    voulues, certitude = decider(image, petite, reprise)
+                    voulues, certitude = decider(image, petite, reprise, lues)
                 if not e.main_humaine:
                     if voulues & CLICS and not self._curseur_dans(sys_, zone):
                         voulues -= CLICS
@@ -240,8 +242,8 @@ class Moteur:
                     if voulues & CLICS and not self._curseur_dans(sys_, zone):
                         voulues -= CLICS
 
-                if jauge:
-                    vies.append(valeur)
+                lectures.append([np.nan if v is None else v for v in lues.values()])
+                if zone_vie:
                     if len(images) % 3 == 0:
                         film.append((len(images), image.resize((400, max(1, round(400 * image.height / image.width))),
                                                                Image.Resampling.BILINEAR, reducing_gap=1.5)))
@@ -258,8 +260,8 @@ class Moteur:
                 avant = set(voulues)
                 e.touches = avant
                 e.duree = len(images) / IPS
-                if jauge and len(images) % IPS == 0:
-                    self._compter_coups(vies, film, vues)
+                if zone_vie and len(images) % IPS == 0:
+                    self._compter_coups(self._vies(lecteur, zone_vie, lectures), zone_vie, film, vues)
                 e.appuis_minute = len(recents) * 60 / min(10, max(e.duree, 1))
                 if len(images) % 3 == 1:
                     image.thumbnail((640, 640), Image.Resampling.BILINEAR, reducing_gap=1.5)
@@ -271,23 +273,30 @@ class Moteur:
                     break
         finally:
             relacher()
-            if vies:
-                self._compter_coups(vies, film, vues)
+            vies = self._vies(lecteur, zone_vie, lectures) if zone_vie and images else None
+            if vies is not None:
+                self._compter_coups(vies, zone_vie, film, vues)
             if len(images) >= IPS * 2:
                 e.message = "Sauvegarde de la session…"
                 e.derniere_session = str(sessions.enregistrer(
                     jeu, "robot" if decider else "humain", np.stack(images),
                     np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
                     np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert,
-                    np.array(rates), np.array(vies, np.float32) if jauge else None, vues))
+                    np.array(rates), vies, vues,
+                    bool(zone_vie) and zone_vie.type == "nombre",
+                    list(zip(lecteur.zones, np.array(lectures, np.float32).T))))
                 e.message = raison + "Session enregistrée."
             else:
                 e.message = raison + "Session trop courte, je ne la garde pas."
 
-    def _compter_coups(self, vies, film, vues):
+    @staticmethod
+    def _vies(lecteur, zone_vie, lectures):
+        return np.array([l[lecteur.zones.index(zone_vie)] for l in lectures], np.float32)
+
+    def _compter_coups(self, vies, zone_vie, film, vues):
         """Met à jour le compteur et garde l'écran d'un tiers de seconde avant chaque nouveau coup."""
-        recus = [i for i, _ in coups(vies)]
-        self.etat.coups, self.etat.vie = len(recus), min(1.0, vies[-1] / max(max(vies), 1e-6))
+        recus = [i for i, _ in coups(vies, zone_vie.type == "nombre")]
+        self.etat.coups = len(recus)
         for i in recus:
             if film and i - 5 >= film[0][0] and len(vues) < MAX_VUES and not any(abs(i - k) < 6 for k, _ in vues):
                 vues.append((i, min(film, key=lambda f: abs(f[0] - (i - 5)))[1]))

@@ -2,7 +2,7 @@
 
 Le joueur entoure sa barre de vie une seule fois par jeu. On y compte ensuite les pixels
 « allumés » (vifs, ou clairs si la barre est blanche) : ça marche pour une barre comme
-pour des cœurs, mais pas pour une vie écrite en chiffres.
+pour des cœurs. Une vie écrite en chiffres est lue par chiffres.py.
 """
 import json
 
@@ -69,9 +69,18 @@ class Jauge:
             return None
 
 
-def coups(vie):
-    """Images où un coup a été reçu, avec la part de vie perdue : liste de (indice, perte)."""
-    v = np.asarray(vie, float)
+def _boucher(v):
+    """Remplace les valeurs illisibles (NaN) par la dernière connue."""
+    connus = np.flatnonzero(np.isfinite(v))
+    return v[connus[np.maximum(np.searchsorted(connus, np.arange(len(v)), side="right") - 1, 0)]] if len(connus) else v
+
+
+def coups(vie, nombre=False):
+    """Images où un coup a été reçu, avec la part de vie perdue : liste de (indice, perte).
+
+    nombre : la vie est écrite en chiffres. Zéro veut alors dire mort, et caché vaut NaN.
+    """
+    v = _boucher(np.asarray(vie, float))
     if len(v) < 12 or not np.isfinite(v).any() or np.nanmax(v) <= 0:
         return []
     plein = np.nanpercentile(v, 98)
@@ -80,7 +89,7 @@ def coups(vie):
     # sauf si la vie était déjà basse, car c'est alors une vraie mort.
     tenu, garde = v.copy(), None
     for i, x in enumerate(v):
-        if x > VIDE:
+        if x > VIDE or nombre:
             garde = None
             continue
         if garde is None and i:

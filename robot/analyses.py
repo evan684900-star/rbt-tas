@@ -88,6 +88,45 @@ def decrire_coups(coups, touches, segments, noms, ips, humain):
     return r
 
 
+def decrire_infos(infos, nb):
+    """Résumé de chaque zone surveillée : [(zone, valeurs)] à chaque image, sur nb tranches de temps."""
+    r = []
+    for z, v in infos:
+        v = np.asarray(v, float) * (100 if z.type == "barre" else 1)
+        connus = np.flatnonzero(np.isfinite(v))
+        if not len(connus):
+            continue
+        # Médiane par tranche : une lecture ratée ne doit pas se voir. Un trou garde la valeur d'avant.
+        chrono, avant = [], float(v[connus[0]])
+        for part in np.array_split(v, nb):
+            part = part[np.isfinite(part)]
+            avant = float(np.median(part)) if len(part) else avant
+            chrono.append(round(avant, 1))
+        r.append({"nom": z.nom, "role": z.role, "type": z.type, "chrono": chrono,
+                  "debut": round(float(np.median(v[connus[:8]])), 1), "fin": round(float(np.median(v[connus[-8:]])), 1),
+                  "lisible": round(100 * len(connus) / len(v))})
+    return r
+
+
+def gain_minute(sessions, nom):
+    """Progression par minute d'un score, ou None s'il n'a jamais été surveillé."""
+    g = [(i["fin"] - i["debut"], s["duree"]) for s in sessions for i in s["infos"] if i["nom"] == nom]
+    return sum(x for x, _ in g) * 60 / max(sum(d for _, d in g), 1) if g else None
+
+
+def _remarques_scores(s, autres):
+    r = []
+    for i in s["infos"]:
+        if i["role"] != "score":
+            continue
+        t = f"{i['nom']} : de {nombre(i['debut'])} à {nombre(i['fin'])}, soit {nombre(gain_minute([s], i['nom']), 1)} par minute"
+        lui = gain_minute(autres, i["nom"])
+        if lui is not None:
+            t += f", contre {nombre(lui, 1)} pour {'toi' if s['auteur'] == 'robot' else 'le robot'}"
+        r.append(t + ".")
+    return r
+
+
 def profil(sessions):
     """Temps de maintien moyen (%) de chaque touche, pondéré par la durée des sessions."""
     total = sum(s["images"] for s in sessions)
@@ -149,6 +188,7 @@ def remarques(s, autres):
     if robot and s["images_humaines"]:
         r.append(f"Tu as repris la main pendant {format_duree(s['images_humaines'] / s['ips'])} : "
                  "il en tiendra compte au prochain entraînement.")
+    r += _remarques_scores(s, autres)
     r += _remarques_coups(s, autres)
     if s["images_ratees"]:
         r.append(f"Ratés signalés avec F2 : {format_duree(s['images_ratees'] / s['ips'])}, il ne les copiera pas.")

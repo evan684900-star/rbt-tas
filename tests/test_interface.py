@@ -2,12 +2,12 @@ import sys
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from robot import interface, sessions, vie
+from robot import infos, interface, sessions
 from robot.touches import NOMS
 
 
@@ -48,26 +48,57 @@ def test_sans_aucune_session(fenetre):
     assert fenetre.analyses.pile.currentIndex() == 0
 
 
-def test_montrer_sa_barre_de_vie(fenetre):
+def test_montrer_des_infos(fenetre):
     im = Image.new("RGB", (800, 600), (20, 25, 50))
     im.paste((236, 60, 40), (40, 30, 240, 50))
-    d = interface.DialogueVie(fenetre, im)
+    ImageDraw.Draw(im).text((700, 550), "128", fill="white", font=ImageFont.load_default(28))
+    d = interface.DialogueInfos(fenetre, im, [])
     d.show()
     c, k = d.choix, d.choix.width() / 800
-    souris = lambda x, y: QPoint(round(x * k), round(y * k))  # noqa: E731
-    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=souris(500, 400))
-    QTest.mouseMove(c, souris(700, 420))
-    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=souris(700, 420))
-    assert not d.ok.isEnabled()          # rien ici
-    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=souris(240, 50))
-    QTest.mouseMove(c, souris(40, 30))   # dans l'autre sens, ça marche aussi
-    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=souris(40, 30))
-    assert d.ok.isEnabled()
+
+    def tracer(x, y, x2, y2):
+        a, b = (QPoint(round(u * k), round(w * k)) for u, w in ((x, y), (x2, y2)))
+        QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=a)
+        QTest.mouseMove(c, b)
+        QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=b)
+
+    d.nom.setCurrentText("Ma vie")
+    assert d.role.currentData() == "vie"
+    tracer(500, 400, 700, 420)
+    assert not d.b_ajouter.isEnabled()          # rien à lire ici
+    tracer(240, 50, 40, 30)                      # dans l'autre sens, ça marche aussi
+    assert "barre remplie" in d.etat.text()
+    d.b_ajouter.click()
+    d.nom.setEditText("Flèches")
+    assert d.role.currentData() == "info" and not d.b_ajouter.isEnabled()
+    tracer(692, 548, 760, 586)
+    assert "128" in d.etat.text()
+    d.b_ajouter.click()
+    assert [(z.nom, z.role, z.type) for z in d.zones] == [("Ma vie", "vie", "barre"), ("Flèches", "info", "nombre")]
+    d.grab()
+    infos.sauver("Mon Jeu", d.zones)
+    assert infos.charger("Mon Jeu") == d.zones
     fenetre.jouer.fenetres.setCurrentIndex(1)
-    d.jauge.sauver(sessions.fichier_vie("Mon Jeu"))
     fenetre.jouer.rafraichir()
-    assert fenetre.jouer.b_vie.text() == "Changer"
-    assert vie.Jauge.charger(sessions.fichier_vie("Mon Jeu")).lire(im) > 0.9
+    assert "Ma vie, Flèches" in fenetre.jouer.info_zones.text() and fenetre.jouer.b_zones.text() == "Modifier"
+    d.retirer(d.zones[0])
+    assert len(d.zones) == 1
+    tracer(40, 30, 240, 50)
+    d.enregistrer()
+    assert not d.result() and "ce que c'est" in d.etat.text()
+    d.nom.setEditText("Ma vie")
+    d.enregistrer()
+    assert d.result() and [z.nom for z in d.zones] == ["Flèches", "Ma vie"]
+
+
+def test_infos_dans_les_analyses(fenetre):
+    z = infos.Zone("Score", "score", "nombre", (0, 0, 1, 1))
+    partie("humain", "ESPACE", infos=[(z, np.linspace(0, 100, 300))])
+    fenetre.jouer.fenetres.setCurrentIndex(1)
+    fenetre.aller(1)
+    a = fenetre.analyses
+    assert a.g_infos.count() == 1 and "Score : de" in a.remarques.text()
+    fenetre.grab()
 
 
 def test_galerie_des_coups(fenetre):

@@ -10,14 +10,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, sessions
+from . import analyses, experts, infos, sessions
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
 from .moteur import IPS, Capteur, Moteur
 from .systeme import creer_systeme
 from .touches import NOMS, etiquette
-from .vie import Jauge
 
 STYLE = """
 * { font-family: "Segoe UI", "Inter", "DejaVu Sans"; font-size: 13px; color: #efefef; }
@@ -130,6 +129,11 @@ class ChoixZone(QLabel):
         self.setFixedSize(self.pixmap().size())
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.debut, self.zone, self.fini = None, QRect(), fini
+        self.connues = []  # [(nom, zone)] déjà enregistrées
+
+    def effacer(self):
+        self.zone = QRect()
+        self.update()
 
     def mousePressEvent(self, e):
         self.debut, self.zone = e.position().toPoint(), QRect()
@@ -150,51 +154,174 @@ class ChoixZone(QLabel):
 
     def paintEvent(self, e):
         super().paintEvent(e)
+        p = QPainter(self)
+        for nom, (g, t, d, b) in self.connues:
+            r = QRect(round(g * self.width()), round(t * self.height()),
+                      round((d - g) * self.width()), round((b - t) * self.height()))
+            p.setPen(QPen(QColor("#84b9f3"), 2))
+            p.drawRect(r)
+            place = p.fontMetrics().boundingRect(nom).adjusted(-5, -2, 5, 2)
+            place.moveTopLeft(r.bottomLeft())
+            if place.bottom() > self.height():
+                place.moveBottomLeft(r.topLeft())
+            place.moveRight(min(place.right(), self.width() - 1))
+            p.fillRect(place, QColor("#0b0b0b"))
+            p.setPen(QColor("#ffffff"))
+            p.drawText(place, Qt.AlignmentFlag.AlignCenter, nom)
         if not self.zone.isEmpty():
-            p = QPainter(self)
             p.setPen(QPen(QColor("#0b0b0b"), 4))
             p.drawRect(self.zone)
             p.setPen(QPen(QColor("#ffffff"), 2))
             p.drawRect(self.zone)
 
 
-class DialogueVie(QDialog):
-    def __init__(self, parent, image):
+def lecture(zone, valeur):
+    """« Ma vie : 76 % », « Munitions : 29 »."""
+    if valeur is None:
+        return f"{zone.nom} : ?"
+    return f"{zone.nom} : {valeur * 100:.0f} %" if zone.type == "barre" else f"{zone.nom} : {nombre(valeur)}"
+
+
+class DialogueInfos(QDialog):
+    """On entoure une info à l'écran, puis on lui dit ce que c'est."""
+    PROPOSITIONS = (("Ma vie", "vie"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
+
+    def __init__(self, parent, image, zones):
         super().__init__(parent)
-        self.setWindowTitle("Ta barre de vie")
-        self.image, self.jauge = image, None
+        self.setWindowTitle("Les infos à l'écran")
+        self.image, self.zones, self.nouvelle = image, list(zones), None
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
-        v.setSpacing(12)
-        v.addWidget(texte("Entoure ta barre de vie à la souris", "soustitre"))
-        v.addWidget(texte("Au plus près de la barre ou des cœurs, sans le reste. Ta vie doit être pleine, ou presque.",
+        v.setSpacing(10)
+        v.addWidget(texte("Entoure une info à la souris, puis dis-moi ce que c'est", "soustitre"))
+        v.addWidget(texte("Un nombre, une barre ou des cœurs. Au plus près, sans le reste, et la barre bien remplie.",
                           "doux", True))
         place = (parent.screen() if parent else QApplication.primaryScreen()).availableSize()
-        self.choix = ChoixZone(image, QSize(int(place.width() * 0.75), int(place.height() * 0.65)), self._tracee)
+        self.choix = ChoixZone(image, QSize(int(place.width() * 0.75), int(place.height() * 0.55)), self.essayer)
         v.addWidget(self.choix)
+
+        self.nom, self.role, self.type = QComboBox(), QComboBox(), QComboBox()
+        self.nom.setEditable(True)
+        self.nom.addItems([n for n, _ in self.PROPOSITIONS])
+        self.nom.setCurrentIndex(-1)
+        self.nom.lineEdit().setPlaceholderText("C'est quoi ?")
+        self.nom.currentTextChanged.connect(self._nommer)
+        for cle, titre in infos.ROLES.items():
+            self.role.addItem(titre, cle)
+        for titre, cle in (("Lecture automatique", None), ("C'est un nombre", "nombre"), ("C'est une barre", "barre")):
+            self.type.addItem(titre, cle)
+        self.type.currentIndexChanged.connect(lambda _: self.essayer())
+        self.b_ajouter = bouton("Ajouter", self.ajouter)
+        ligne = QHBoxLayout()
+        for w, part in ((self.nom, 2), (self.role, 3), (self.type, 2)):
+            w.setMinimumWidth(100)
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            ligne.addWidget(w, part)
+        ligne.addWidget(self.b_ajouter)
+        v.addLayout(ligne)
         self.etat = texte("", "etat", True)
         v.addWidget(self.etat)
+        contenu = QWidget()
+        contenu.setObjectName("page")
+        self.liste = QVBoxLayout(contenu)
+        self.liste.setContentsMargins(0, 0, 8, 0)
+        self.liste.setSpacing(6)
+        self.defile = QScrollArea()
+        self.defile.setWidgetResizable(True)
+        self.defile.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.defile.setWidget(contenu)
+        v.addWidget(self.defile)
         ligne = QHBoxLayout()
         ligne.addStretch()
         ligne.addWidget(bouton("Annuler", self.reject))
-        self.ok = bouton("C'est bon", self.accept, "principal")
-        self.ok.setEnabled(False)
+        self.ok = bouton("Enregistrer", self.enregistrer, "principal")
         ligne.addWidget(self.ok)
         v.addLayout(ligne)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)  # Entrée dans le nom ne doit pas fermer la fenêtre
+        self._lister()
+        self._nommer("")
 
-    def _tracee(self):
-        self.jauge = None
+    def _nommer(self, nom):
+        role = dict(self.PROPOSITIONS).get(nom.strip())
+        if role:
+            self.role.setCurrentIndex(self.role.findData(role))
+        elif self.role.currentData() == "vie":
+            self.role.setCurrentIndex(self.role.findData("info"))
+        self.b_ajouter.setEnabled(self.nouvelle is not None and bool(nom.strip()))
+
+    def _dire(self, message, erreur=False):
+        self.etat.setText(message)
+        changer(self.etat, "erreur", erreur)
+
+    def essayer(self):
+        """Lit tout de suite la zone tracée, pour que le joueur vérifie."""
+        self.nouvelle = None
         z = self.choix.zone
-        if z.width() >= 6 and z.height() >= 2:
-            try:
-                self.jauge = Jauge.etalonner(self.image, self.choix.fractions())
-                self.etat.setText("Barre repérée !")
-            except ValueError as x:
-                self.etat.setText(str(x))
+        if z.isEmpty() and self.choix.debut is None and not self.etat.text():
+            return
+        if z.width() < 6 or z.height() < 2:
+            self._dire("Trop petit : clique, garde appuyé et tire un rectangle.", True)
         else:
-            self.etat.setText("Trop petit : clique, garde appuyé et tire un rectangle.")
-        changer(self.etat, "erreur", self.jauge is None)
-        self.ok.setEnabled(self.jauge is not None)
+            try:
+                self.nouvelle = infos.reperer(self.image, self.choix.fractions(), type_=self.type.currentData())
+                v = self.nouvelle.lire(self.image)
+                self._dire(f"Je lis le nombre {nombre(v, 0 if v == int(v) else 1)}. C'est bien ça ?"
+                           if self.nouvelle.type == "nombre" else f"Je vois une barre remplie à {v * 100:.0f} %. C'est bien ça ?")
+            except ValueError as x:
+                self._dire(str(x), True)
+        self._nommer(self.nom.currentText())
+
+    def ajouter(self):
+        nom, role = self.nom.currentText().strip()[:30], self.role.currentData()
+        # Une seule vie, et un seul usage par nom : la nouvelle zone remplace l'ancienne.
+        gardees = [z for z in self.zones if z.nom != nom and not (role == "vie" and z.role == "vie")]
+        if len(gardees) >= infos.MAXI:
+            self._dire(f"{infos.MAXI} infos maximum : retires-en une d'abord.", True)
+            return
+        self.nouvelle.nom, self.nouvelle.role = nom, role
+        self.zones = gardees + [self.nouvelle]
+        self.nouvelle = None
+        self.choix.effacer()
+        self.nom.setCurrentIndex(-1)
+        self.nom.clearEditText()
+        self._dire(f"« {nom} » ajouté. Entoure une autre info, ou enregistre.")
+        self._lister()
+
+    def enregistrer(self):
+        if self.nouvelle is not None:  # entourée mais pas encore ajoutée : ne pas l'oublier
+            if not self.nom.currentText().strip():
+                self._dire("Dis-moi ce que c'est avant d'enregistrer.", True)
+                self.nom.setFocus()
+                return
+            self.ajouter()
+            if self.nouvelle is not None:
+                return
+        self.accept()
+
+    def retirer(self, zone):
+        self.zones.remove(zone)
+        self._lister()
+
+    def _lister(self):
+        while self.liste.count():
+            w = self.liste.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        for z in self.zones:
+            case = QWidget()
+            h = QHBoxLayout(case)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(texte(lecture(z, z.lire(self.image))))
+            h.addWidget(texte(infos.ROLES[z.role].split(" : ")[-1].capitalize(), "doux"), 1)
+            b = bouton("Retirer", lambda z=z: self.retirer(z))
+            b.setAutoDefault(False)
+            h.addWidget(b)
+            self.liste.addWidget(case)
+        self.defile.setFixedHeight(min(3, len(self.zones)) * 40)
+        self.defile.setVisible(bool(self.zones))
+        self.choix.connues = [(z.nom, z.zone) for z in self.zones]
+        self.choix.update()
 
 
 class Ecran(QLabel):
@@ -242,12 +369,12 @@ class PageJouer(QWidget):
         g.setColumnStretch(0, 1)
         g.setColumnStretch(2, 1)
         choix.corps.addLayout(g)
-        vie = QHBoxLayout()
-        self.info_vie = texte("", "doux", True)
-        self.b_vie = bouton("Montrer ma barre de vie", self.montrer_vie)
-        vie.addWidget(self.info_vie, 1)
-        vie.addWidget(self.b_vie)
-        choix.corps.addLayout(vie)
+        ligne = QHBoxLayout()
+        self.info_zones = texte("", "doux", True)
+        self.b_zones = bouton("Montrer des infos à l'écran", self.montrer_infos)
+        ligne.addWidget(self.info_zones, 1)
+        ligne.addWidget(self.b_zones)
+        choix.corps.addLayout(ligne)
         v.addWidget(choix)
 
         milieu = QHBoxLayout()
@@ -269,8 +396,8 @@ class PageJouer(QWidget):
         self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus. F2 : oups.")
         self.b_voir = bouton("Regarde-moi jouer", self.observer, "principal")
         self.c_apprendre = Carte("2. Il s'entraîne")
-        self.infos = texte("", "doux", True)
-        self.c_apprendre.corps.addWidget(self.infos)
+        self.a_etudier = texte("", "doux", True)
+        self.c_apprendre.corps.addWidget(self.a_etudier)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
         self.c_jouer = Carte("3. Il joue", "F9 : corrige-le. F2 : oups. F8 : stop.")
         self.joueur = QComboBox()
@@ -348,13 +475,19 @@ class PageJouer(QWidget):
                     t += "\nDu nouveau l'attend : entraîne-le !"
         else:
             t = "Aucune partie à étudier pour l'instant."
-        self.infos.setText(t)
-        self.a_sa_vie = bool(jeu) and sessions.fichier_vie(jeu).exists()
-        self.info_vie.setText(
-            "Je surveille ta barre de vie : chaque coup reçu devient une leçon." if self.a_sa_vie else
-            "Je connais déjà la barre de vie de ce jeu, rien à régler." if jeu and experts.connait_la_vie(jeu) else
-            "Montre-moi ta barre de vie : je saurai quand tu prends un coup, et je ne referai pas la même erreur.")
-        self.b_vie.setText("Changer" if self.a_sa_vie else "Montrer ma barre de vie")
+        self.a_etudier.setText(t)
+        zones = infos.charger(jeu) if jeu else []
+        connue = bool(jeu) and experts.connait_la_vie(jeu)
+        if zones:
+            t = f"Je surveille : {', '.join(z.nom for z in zones)}."
+            if not connue and not any(z.role == "vie" for z in zones):
+                t += " Montre-moi aussi ta vie, pour que j'apprenne de tes coups reçus."
+        elif connue:
+            t = "Je connais déjà la barre de vie de ce jeu. Tu peux me montrer d'autres infos."
+        else:
+            t = "Montre-moi ta vie, tes munitions, ton score… Je les surveillerai et j'en tiendrai compte."
+        self.info_zones.setText(t)
+        self.b_zones.setText("Modifier" if zones else "Montrer des infos à l'écran")
         choix = [("Robot qui apprend", "robot")] * self.a_un_cerveau
         choix += [("Bot expert", "expert")] * bool(jeu and experts.trouver(jeu))
         avant = self.joueur.currentData()
@@ -369,7 +502,7 @@ class PageJouer(QWidget):
     def boutons(self):
         libre, fen, jeu = not self.moteur.occupe, self.fenetres.currentData() is not None, bool(self.nom_jeu())
         self.b_voir.setEnabled(libre and fen and jeu)
-        self.b_vie.setEnabled(libre and fen and jeu)
+        self.b_zones.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
@@ -377,21 +510,21 @@ class PageJouer(QWidget):
             w.setEnabled(libre)
 
     # --- actions ---
-    def montrer_vie(self):
+    def montrer_infos(self):
         fen = self.fenetres.currentData()
         self.systeme.activer(fen)
-        QTimer.singleShot(500, lambda: self._capturer_vie(fen))  # le temps que le jeu passe devant
+        QTimer.singleShot(500, lambda: self._capturer_infos(fen))  # le temps que le jeu passe devant
 
-    def _capturer_vie(self, fen):
+    def _capturer_infos(self, fen):
         zone = self.systeme.zone(fen) if self.systeme.existe(fen) else None
         image = Capteur().capturer(zone) if zone else None
         self.window().activateWindow()
         if image is None:
             self.moteur.etat.message = "Je ne vois pas la fenêtre du jeu. Est-elle réduite ou fermée ?"
             return
-        d = DialogueVie(self.window(), image)
+        d = DialogueInfos(self.window(), image, infos.charger(self.nom_jeu()))
         if d.exec() == QDialog.DialogCode.Accepted:
-            d.jauge.sauver(sessions.fichier_vie(self.nom_jeu()))
+            infos.sauver(self.nom_jeu(), d.zones)
             self.rafraichir()
 
     def observer(self):
@@ -436,6 +569,8 @@ class PageJouer(QWidget):
             self.apercu_vu = e.apercu
             self.ecran.montrer(e.apercu)
         if e.mode in ("observation", "jeu"):
+            if e.infos:
+                self.info_zones.setText("   ".join(lecture(z, v) for z, v in e.infos))
             self.t_duree.valeur.setText(format_duree(e.duree))
             self.t_appuis.valeur.setText(nombre(e.appuis_minute))
             self.t_coups.valeur.setText("–" if e.coups is None else str(e.coups))
@@ -533,6 +668,14 @@ class PageAnalyses(QWidget):
         self.c_coups.corps.addWidget(self.g_coups)
         v.addWidget(self.c_coups)
 
+        self.c_infos = Carte("Tes infos à l'écran", "Ce que j'ai lu au fil de la partie")
+        self.g_infos = QGridLayout()
+        self.g_infos.setSpacing(14)
+        self.g_infos.setColumnStretch(0, 1)
+        self.g_infos.setColumnStretch(1, 1)
+        self.c_infos.corps.addLayout(self.g_infos)
+        v.addWidget(self.c_infos)
+
         rythme = Carte("Rythme de jeu", "Appuis par minute au fil de la session")
         self.g_appuis = Chronologie("appuis par minute")
         rythme.corps.addWidget(self.g_appuis, 1)
@@ -625,6 +768,7 @@ class PageAnalyses(QWidget):
         self.t["coups"].valeur.setText(str(len(s["coups"] or [])))
         self.c_coups.setVisible(bool(s["coups"]))
         self.g_coups.montrer(s["coups"] or [], s["dossier"])
+        self._montrer_infos(s)
         self.t["actif"].valeur.setText(f"{nombre(s['temps_actif'])} %")
         self.t["dernier"].setVisible(s["certitude"] is not None)
         self.t["dernier"].valeur.setText(f"{nombre(s['certitude'] or 0)} %")
@@ -644,6 +788,26 @@ class PageAnalyses(QWidget):
             for j, x in enumerate((etiquette(t["nom"]), str(t["appuis"]), nombre(t["tenue"], 1))):
                 self.table.setItem(i, j, QTableWidgetItem(x))
         self.table.setFixedHeight(36 + 30 * len(s["touches"]))
+
+    def _montrer_infos(self, s):
+        while self.g_infos.count():
+            w = self.g_infos.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        self.c_infos.setVisible(bool(s["infos"]))
+        for k, i in enumerate(s["infos"]):
+            unite = " %" if i["type"] == "barre" else ""
+            case = QWidget()
+            v = QVBoxLayout(case)
+            v.setContentsMargins(0, 0, 0, 0)
+            t = f"{i['nom']} : de {nombre(i['debut'])}{unite} à {nombre(i['fin'])}{unite}"
+            if i["lisible"] < 80:
+                t += f" (lu {i['lisible']} % du temps)"
+            v.addWidget(texte(t, "", True))
+            g = Chronologie("%" if unite else i["nom"].lower())
+            g.montrer(i["chrono"], s["tranche_s"], s["auteur"])
+            v.addWidget(g)
+            self.g_infos.addWidget(case, k // 2, k % 2)
 
     def _basculer_table(self):
         montrer = self.table.isHidden()

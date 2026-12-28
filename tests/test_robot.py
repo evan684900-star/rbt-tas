@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
-from robot import analyses, cerveau, experts, sessions, vie
+from robot import analyses, cerveau, chiffres, experts, infos, sessions, vie
 from robot.touches import NOMS
 
 
@@ -111,7 +111,7 @@ def test_les_corrections_servent_d_exemples():
     t[~humain] = 0
     t[~humain, NOMS.index("ESPACE")] = 1  # bêtises du robot : à ne pas apprendre
     sessions.enregistrer("Jeu", "robot", im, t, h, s, NOMS, np.array([0.5]), None, 15, humain)
-    noms, *_, controle, poids, _ = cerveau.charger_exemples("Jeu")
+    noms, *_, controle, poids, _, _, _ = cerveau.charger_exemples("Jeu")
     assert noms == ["DROITE", "GAUCHE"]
     assert not poids[:750].any() and not controle[:750].any()
     assert poids[750:].max() == cerveau.POIDS_CORRECTION
@@ -152,7 +152,7 @@ def test_les_rates_ne_sont_pas_appris():
     t[rates] = 0
     t[rates, NOMS.index("ESPACE")] = 1
     sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, rates=rates)
-    noms, *_, poids, ecartees = cerveau.charger_exemples("Jeu")
+    noms, *_, poids, ecartees, _, _ = cerveau.charger_exemples("Jeu")
     assert noms == ["DROITE", "GAUCHE"] and not poids[:700].any() and ecartees == 700
 
 
@@ -204,3 +204,63 @@ def test_la_seconde_avant_un_coup_n_est_pas_apprise():
     poids = cerveau.charger_exemples("Jeu")[5]
     assert not poids[688:700].any() and poids[600:670].any()
     assert a["images_humaines"] == len(im) - 16
+
+
+def test_nombres_ecrits():
+    v = chiffres.valeur
+    assert [v(t) for t in ("29", "29/150", "1:30", "12,500", "3.5", "1,234,567", "85%", "", "/")] == [
+        29, 29, 90, 12500, 3.5, 1234567, 85, None, None]
+
+
+def ecran_munitions(n):
+    im = Image.new("RGB", (400, 300), (40, 60, 50))
+    if n is not None:
+        ImageDraw.Draw(im).text((300, 250), f"{n}/30", fill="white", font=ImageFont.load_default(26))
+    return im
+
+
+MUNITIONS = (290 / 400, 245 / 300, 1, 285 / 300)
+
+
+def test_lecture_des_nombres():
+    z = infos.reperer(ecran_munitions(30), MUNITIONS, "Munitions")
+    assert z.type == "nombre"
+    lecteur = infos.Lecteur([z])
+    for n in (30, 29, 7, 0, 12):
+        assert lecteur.lire(ecran_munitions(n)) == {"Munitions": n}
+    for _ in range(infos.MEMOIRE):  # caché un instant : on garde la dernière valeur
+        assert lecteur.lire(ecran_munitions(None))["Munitions"] == 12
+    assert lecteur.lire(ecran_munitions(None))["Munitions"] is None
+    assert lecteur.lire(ecran_munitions(5))["Munitions"] == 5
+    with pytest.raises(ValueError):
+        infos.reperer(ecran_munitions(None), MUNITIONS)
+
+
+def test_vie_en_chiffres():
+    v = np.full(200, 100.0)
+    v[60:], v[120:], v[150:] = 70, 0, 100
+    v[20:30] = np.nan                  # menu
+    assert [i for i, _ in vie.coups(v, True)] == pytest.approx([60, 120], abs=4)
+
+
+def test_ancien_reglage_de_la_vie(tmp_path):
+    vie.Jauge((0, 0, 0.5, 0.1), 200.0, 230.0).sauver(sessions.fichier_vie("Jeu"))
+    [z] = infos.charger("Jeu")
+    assert (z.nom, z.role, z.type) == ("Ma vie", "vie", "barre")
+
+
+def test_le_robot_se_sert_des_infos():
+    """Recharger quand il n'y a plus de munitions : impossible à deviner sans lire le nombre."""
+    im, t, h, s = fausse_partie()
+    n = np.repeat(np.random.default_rng(1).integers(0, 4, len(im) // 10 + 1), 10)[:len(im)]
+    t[:, NOMS.index("R")] = n == 0
+    z = infos.Zone("Munitions", "info", "nombre", MUNITIONS)
+    infos.sauver("Jeu", [z])
+    sessions.enregistrer("Jeu", "humain", im, t, h, s, NOMS, np.array([]), None, 15, infos=[(z, n)])
+    c = cerveau.entrainer("Jeu", pas=300)
+    assert c.fidelite > 0.9
+    relu = cerveau.Cerveau.charger("Jeu")
+    assert "R" in relu.decider(im[10:14], {"Munitions": 0})[0]
+    assert "R" not in relu.decider(im[10:14], {"Munitions": 1})[0]
+    assert "R" not in relu.decider(im[10:14], {"Munitions": 3})[0]
+    relu.decider(im[10:14], {"Munitions": None})

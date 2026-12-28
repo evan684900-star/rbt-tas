@@ -15,7 +15,7 @@ import numpy as np
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-from robot import sessions  # noqa: E402
+from robot import infos, sessions  # noqa: E402
 from robot.moteur import Capteur, Moteur  # noqa: E402
 from robot.systeme import creer_systeme  # noqa: E402
 
@@ -86,6 +86,12 @@ try:
     fen = trouver()
     print("fenêtre :", s.zone(fen))
 
+    s.activer(fen)
+    time.sleep(0.5)
+    zones = [infos.reperer(Capteur().capturer(s.zone(fen)), (x / 480, 8 / 480, y / 480, 34 / 480), n, "score")
+             for n, x, y in (("Attrapées", 14, 128), ("Ratées", 134, 225))]
+    infos.sauver(NOM, zones)
+
     # Témoin : sans personne aux commandes
     time.sleep(12)
     print("sans joueur   (attrapées, ratées) :", score())
@@ -112,6 +118,9 @@ try:
 
     essai(m.jouer, JEU, "robot")
     essai(m.jouer_expert, JEU, "bot expert")
+    lu = {i["nom"]: i["fin"] for i in sessions.lister(NOM)[-1]["infos"]}
+    print("score lu à l'écran :", lu, "| vrai score :", score())
+    assert abs(lu["Attrapées"] - score()[0]) <= 1 and abs(lu["Ratées"] - score()[1]) <= 1
     for a in sessions.lister(NOM):
         print(a["auteur"], {k: a[k] for k in ("duree", "ips", "appuis_minute", "temps_actif", "certitude")}, a["touches"])
     print("OK")

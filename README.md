@@ -25,7 +25,7 @@ façon de faire, rappuie sur `F9`. Puis relance l'entraînement. Il apprend surt
 
 Il ne copie pas tes erreurs, tant qu'il peut les reconnaître :
 
-- **Tu prends un coup** : clique une fois sur **Montrer ma barre de vie** et entoure-la à la souris.
+- **Tu prends un coup** : montre-lui une fois ta vie (voir « Les infos à l'écran »).
   Dès que ta vie baisse, il sait que la seconde d'avant était une erreur. Rien à régler pour Nétherion.
 - **`F2` = « oups, raté »** : les 3 dernières secondes ne servent pas de modèle. Rappuie aussitôt pour
   remonter de 3 secondes de plus. Ça marche aussi pendant « Regarde-moi jouer ».
@@ -35,11 +35,24 @@ Il ne copie pas tes erreurs, tant qu'il peut les reconnaître :
 Refais donc toujours le passage **en le réussissant** : c'est cet essai-là qu'il copie. Sans coup
 reçu, `F2` ou deuxième essai, il ne peut pas deviner qu'un geste était raté.
 
-La barre de vie peut être une barre ou des cœurs, mais pas un nombre. Une mort d'un seul coup avec
-beaucoup de vie peut lui échapper : il croit que la barre est cachée par un menu. Utilise `F2`.
+### Les infos à l'écran
 
-La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, le rythme, les touches utilisées, les zones animées
-de l'écran, et compare le robot à toi.
+Clique sur **Montrer des infos à l'écran**, entoure une zone à la souris, puis dis-lui ce que c'est.
+Il affiche aussitôt ce qu'il lit, pour que tu vérifies. Un nombre, une barre ou des cœurs, 12 zones maximum :
+
+| Tu lui dis | Ce qu'il en fait |
+|---|---|
+| **Ma vie** | si elle baisse, la seconde d'avant était une erreur : il ne la copie pas |
+| **Une info utile** (munitions, énergie…) | il s'en sert pour décider, par exemple recharger à 0 |
+| **Un résultat** (score, argent…) | il le suit dans les analyses, sans s'en servir pour jouer |
+
+- Règle les zones **avant** de lui montrer tes parties : il ne peut pas relire les anciennes.
+- Elles doivent rester **à la même place** à l'écran. Il ne lit pas les mots ni les icônes.
+- Si ta vie est une barre, une mort d'un seul coup avec beaucoup de vie peut lui échapper : il croit
+  que la barre est cachée par un menu. Utilise `F2`.
+
+La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, l'évolution de tes
+infos, le rythme, les touches utilisées, les zones animées de l'écran, et compare le robot à toi.
 
 ## Deux sortes de joueurs
 

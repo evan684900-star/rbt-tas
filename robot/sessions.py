@@ -44,10 +44,11 @@ def lister_jeux():
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None, expert=False, rates=None, vie=None, vues=()):
+                humain=None, expert=False, rates=None, vie=None, vues=(), vie_nombre=False, infos=()):
     """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier.
 
-    vie : part de vie à chaque image. vues : [(indice, capture)] prises juste avant les coups.
+    vie : vie à chaque image, écrite en chiffres si vie_nombre. vues : [(indice, capture)] prises
+    juste avant les coups. infos : [(zone, valeurs)], NaN quand la valeur était illisible.
     """
     if humain is None:
         humain = np.full(len(images), auteur == "humain")
@@ -60,12 +61,15 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
     tmp.mkdir(parents=True)
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
                         segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates,
-                        **({} if vie is None else {"vie": vie}))
+                        noms_infos=np.array([z.nom for z, _ in infos], dtype=str),
+                        infos=np.array([v for _, v in infos], np.float32).reshape(len(infos), len(images)),
+                        **({} if vie is None else {"vie": vie, "vie_nombre": vie_nombre}))
     a = analyses.analyser(images, touches, temps, segments, noms, certitude, ips)
+    a["infos"] = analyses.decrire_infos(infos, len(a["chrono_appuis"]))
     bons = humain & ~rates
     a["coups"] = None
     if vie is not None:
-        a["coups"] = analyses.decrire_coups(coups(vie), touches, segments, noms, ips, humain)
+        a["coups"] = analyses.decrire_coups(coups(vie, vie_nombre), touches, segments, noms, ips, humain)
         bons &= ~avant_un_coup(len(images), [c["image"] for c in a["coups"]], segments)
         for k, c in enumerate(a["coups"]):
             i, capture = min(vues, key=lambda v: abs(v[0] - c["image"]), default=(None, None))
@@ -96,6 +100,7 @@ def lister(jeu):
         a.setdefault("expert", False)
         a.setdefault("images_ratees", 0)
         a.setdefault("coups", None)
+        a.setdefault("infos", [])
         a["dossier"] = str(f.parent)
         resultat.append(a)
     return resultat
@@ -108,10 +113,14 @@ def charger_donnees(dossier):
     if "vie" in d:
         # Un coup, et la seconde qui l'a provoqué
         d["coups"] = np.zeros(len(d["images"]), bool)
-        d["coups"][[i for i, _ in coups(d["vie"])]] = True
+        d["coups"][[i for i, _ in coups(d["vie"], bool(d.get("vie_nombre", False)))]] = True
         d["avant_coup"] = avant_un_coup(len(d["images"]), np.flatnonzero(d["coups"]), d["segments"])
     else:
         d["avant_coup"] = np.zeros(len(d["images"]), bool)
+    if "infos" in d:
+        d["infos"] = dict(zip(d["noms_infos"].tolist(), d["infos"]))
+    else:  # session enregistrée avant les zones d'infos
+        d["infos"] = {"Ma vie": d["vie"]} if "vie" in d else {}
     return d
 
 

@@ -1,7 +1,8 @@
 @echo off
 cd /d "%~dp0"
 title RBT-TAS
-if exist ".venv\pret.txt" goto lancer
+fc /b requirements.txt ".venv\pret.txt" >nul 2>&1 && goto lancer
+if exist ".venv\Scripts\python.exe" goto installer
 
 set PY=
 for %%V in (3.13 3.12 3.14 3.11) do (
@@ -15,8 +16,11 @@ if not defined PY (
 )
 echo Premiere installation : quelques minutes, le temps d'un gouter...
 %PY% -m venv .venv || goto erreur
+
+:installer
+echo J'installe ce qu'il me faut...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto erreur
-echo ok> ".venv\pret.txt"
+copy /y requirements.txt ".venv\pret.txt" >nul
 
 :lancer
 ".venv\Scripts\python.exe" main.py

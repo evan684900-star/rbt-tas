@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from . import sessions
+from . import infos, sessions
 from .touches import OPPOSEES
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
@@ -25,14 +25,43 @@ class DonneesInsuffisantes(Exception):
     pass
 
 
-def reseau(nb_touches):
-    return nn.Sequential(
-        nn.Conv2d(PILE, 32, 8, 4), nn.ReLU(),
-        nn.Conv2d(32, 64, 4, 2), nn.ReLU(),
-        nn.Conv2d(64, 64, 3, 1), nn.ReLU(),
-        nn.Flatten(), nn.Linear(64 * 7 * 7, 256), nn.ReLU(), nn.Dropout(0.3),
-        nn.Linear(256, nb_touches),
-    )
+class Reseau(nn.Sequential):
+    """Regarde les images et, s'il y en a, les infos lues à l'écran (voir `traits`)."""
+
+    def __init__(self, nb_touches, nb_infos=0):
+        super().__init__(
+            nn.Conv2d(PILE, 32, 8, 4), nn.ReLU(),
+            nn.Conv2d(32, 64, 4, 2), nn.ReLU(),
+            nn.Conv2d(64, 64, 3, 1), nn.ReLU(),
+            nn.Flatten(), nn.Linear(64 * 7 * 7 + (64 if nb_infos else 0), 256), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(256, nb_touches),
+        )
+        if nb_infos:
+            self.lecture = nn.Sequential(nn.Linear(nb_infos * NB_TRAITS, 64), nn.ReLU())
+
+    def forward(self, x, t=None):
+        for nom, couche in self.named_children():
+            if nom == "lecture":
+                break
+            x = couche(x)
+            if t is not None and isinstance(couche, nn.Flatten):
+                x = torch.cat([x, self.lecture(t)], dim=1)
+        return x
+
+
+reseau = Reseau
+NB_TRAITS = 5
+
+
+def traits(valeurs, maxis):
+    """Traduit des valeurs lues (n, k), NaN si inconnues, pour que « 0 », « 3 » et « 300 » se distinguent bien."""
+    v = np.asarray(valeurs, np.float32)
+    connu = np.isfinite(v)
+    v = np.where(connu, np.maximum(v, 0), 0)
+    m = np.maximum(np.asarray(maxis, np.float32), 1e-3)
+    t = np.stack([connu, np.minimum(v / m, 1.5), np.minimum(np.log1p(v) / np.log1p(m), 1.5),
+                  connu & (v <= 0.02 * np.minimum(m, 1)), np.minimum(v, 10) / 10], axis=-1)
+    return t.reshape(len(v), -1).astype(np.float32)
 
 
 def indices_pile(segments):
@@ -106,7 +135,8 @@ def charger_exemples(jeu):
     if not noms:
         raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue au clavier dans la fenêtre du jeu.")
 
-    images, touches, piles, controle, poids = [], [], [], [], []
+    images, touches, piles, controle, poids, lues = [], [], [], [], [], []
+    noms_infos = infos.noms_utiles(jeu)
     ecartees = 0
     base = 0
     for d in donnees:
@@ -122,6 +152,8 @@ def charger_exemples(jeu):
         y = d["touches"][:, [colonnes.index(nom) for nom in noms]]
         c = (np.arange(n) // BLOC) % UN_BLOC_SUR == UN_BLOC_SUR // 2
         p = indices_pile(d["segments"])
+        lues.append(np.stack([d["infos"].get(nom, np.full(n, np.nan)) for nom in noms_infos], axis=1)
+                    if noms_infos else np.zeros((n, 0)))
         images.append(d["images"])
         touches.append(y)
         piles.append(p + base)
@@ -132,13 +164,14 @@ def charger_exemples(jeu):
         poids.append(utile * (1.0 if complete else POIDS_CORRECTION))
         base += n
     return (noms, np.concatenate(images), np.concatenate(touches), np.concatenate(piles),
-            np.concatenate(controle), np.concatenate(poids), ecartees)
+            np.concatenate(controle), np.concatenate(poids), ecartees, noms_infos, np.concatenate(lues))
 
 
 class Cerveau:
-    def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0):
+    def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=()):
         self.noms, self.net, self.seuils = noms, net.to(APPAREIL).eval(), seuils
         self.fidelite, self.images_vues = fidelite, images_vues
+        self.noms_infos, self.maxis = list(noms_infos), list(maxis)
 
     @staticmethod
     def chemin(jeu) -> Path:
@@ -150,26 +183,31 @@ class Cerveau:
         if not f.exists():
             return None
         d = torch.load(f, map_location="cpu", weights_only=True)
-        net = reseau(len(d["noms"]))
+        noms_infos = d.get("noms_infos", [])
+        net = reseau(len(d["noms"]), len(noms_infos))
         net.load_state_dict(d["poids"])
-        return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"])
+        return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"],
+                   noms_infos, d.get("maxis", []))
 
     def sauver(self, jeu):
         f = self.chemin(jeu)
         tmp = f.with_suffix(".tmp")
         torch.save({"noms": self.noms, "poids": self.net.state_dict(), "seuils": self.seuils.tolist(),
-                    "fidelite": self.fidelite, "images_vues": self.images_vues}, tmp)
+                    "fidelite": self.fidelite, "images_vues": self.images_vues,
+                    "noms_infos": self.noms_infos, "maxis": self.maxis}, tmp)
         tmp.replace(f)
 
     @torch.inference_mode()
-    def probabilites(self, piles):
-        """piles : tableau uint8 (N, 4, 84, 84)."""
+    def probabilites(self, piles, valeurs=None):
+        """piles : tableau uint8 (N, 4, 84, 84). valeurs : infos lues (N, k)."""
         x = torch.from_numpy(piles).to(APPAREIL).float() / 255
-        return torch.sigmoid(self.net(x)).cpu().numpy()
+        t = torch.from_numpy(traits(valeurs, self.maxis)).to(APPAREIL) if self.noms_infos else None
+        return torch.sigmoid(self.net(x, t)).cpu().numpy()
 
-    def decider(self, pile):
-        """Renvoie (touches à tenir, certitude 0..1) pour les 4 dernières images."""
-        p = self.probabilites(pile[None])[0]
+    def decider(self, pile, lues=None):
+        """Renvoie (touches à tenir, certitude 0..1) pour les 4 dernières images et les infos {nom: valeur}."""
+        valeurs = [np.nan if (lues or {}).get(n) is None else lues[n] for n in self.noms_infos]
+        p = self.probabilites(pile[None], np.array([valeurs], np.float32))[0]
         choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= s}
         marge = dict(zip(self.noms, p - self.seuils))
         for a, b in OPPOSEES:
@@ -193,14 +231,16 @@ def _varier(x, marge=3):
 
 def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
     """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
-    noms, images, touches, piles, controle, poids, ecartees = charger_exemples(jeu)
+    noms, images, touches, piles, controle, poids, ecartees, noms_infos, lues = charger_exemples(jeu)
     i_app, i_ctl = np.flatnonzero(poids), np.flatnonzero(controle)
     tirage = poids[i_app] / poids[i_app].sum()
     ancien = Cerveau.charger(jeu)
-    net = reseau(len(noms))
-    if ancien and ancien.noms == noms:
+    net = reseau(len(noms), len(noms_infos))
+    if ancien and ancien.noms == noms and ancien.noms_infos == noms_infos:
         net.load_state_dict(ancien.net.state_dict())  # on reprend là où on en était
-    cerveau = Cerveau(noms, net, np.full(len(noms), 0.5, np.float32), images_vues=sum(s["images_humaines"] for s in sessions.lister(jeu)))
+    maxis = [float(np.percentile(c[np.isfinite(c)], 98)) if np.isfinite(c).any() else 1.0 for c in lues.T]
+    cerveau = Cerveau(noms, net, np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis,
+                      images_vues=sum(s["images_humaines"] for s in sessions.lister(jeu)))
 
     freq = touches[i_app].mean(axis=0)
     equilibre = np.clip((1 - freq) / np.maximum(freq, 1e-3), 1, 3)
@@ -220,8 +260,13 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         idx = hasard.choice(i_app, LOT, p=tirage)
         x = torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255
         y = torch.from_numpy(touches[idx]).to(APPAREIL).float()
+        t = None
+        if noms_infos:
+            # Parfois sans l'info : il doit savoir s'en passer si elle est cachée ou mal lue.
+            v = np.where(hasard.random((LOT, len(noms_infos))) < 0.1, np.nan, lues[idx])
+            t = torch.from_numpy(traits(v, maxis)).to(APPAREIL)
         opt.zero_grad()
-        perte(net(_varier(x)), y).backward()
+        perte(net(_varier(x), t), y).backward()
         opt.step()
         fait += 1
         part = max(fait / pas, (time.monotonic() - depart) / max_secondes)
@@ -229,7 +274,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
 
     net.eval()
     if len(i_ctl):
-        proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]])
+        proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]], lues[i_ctl[d:d + 256]])
                                 for d in range(0, len(i_ctl), 256)])
         cerveau.seuils, cerveau.fidelite = _regler_seuils(proba, touches[i_ctl] > 0)
     cerveau.ecartees = ecartees
