@@ -13,7 +13,10 @@ from PIL import Image
 
 PERMIS = "0123456789/:.,%"
 HAUTEUR = 48
+LARGEUR_MINI = 160  # sans marge autour, un chiffre isolé est mal lu (7 pris pour 1)
 CONFIANCE = 0.5
+# Un zéro barré ou pointé est lu « Ø », ou même « 日 ». Vrai seulement s'il n'y a pas de mot autour.
+SOSIES = {**dict.fromkeys("OoØøQDθ日曰", "0"), **dict.fromkeys("lI|!", "1")}
 
 
 @lru_cache(maxsize=1)
@@ -25,18 +28,22 @@ def _modele():
     options.intra_op_num_threads = 1  # le jeu a besoin du processeur
     s = ort.InferenceSession(str(next(dossier.glob("*rec*.onnx"))), options, providers=["CPUExecutionProvider"])
     signes = [""] + s.get_modelmeta().custom_metadata_map["character"].splitlines()
-    return s, s.get_inputs()[0].name, [0] + [signes.index(c) for c in PERMIS]
+    sosies = [(k, 1 + PERMIS.index(SOSIES[c])) for k, c in enumerate(signes) if c in SOSIES]
+    return s, s.get_inputs()[0].name, [0] + [signes.index(c) for c in PERMIS], signes + [" "], sosies
 
 
 def lire_texte(image):
     """Chiffres et ponctuation lus sur un petit morceau d'image."""
-    s, entree, permis = _modele()
+    s, entree, permis, signes, sosies = _modele()
     largeur = int(np.clip(round(image.width * HAUTEUR / image.height), 16, 960))
     a = np.asarray(image.convert("RGB").resize((largeur, HAUTEUR), Image.Resampling.BICUBIC), np.float32)
-    a = np.pad(a[..., ::-1] / 127.5 - 1, ((0, 0), (0, max(0, 64 - largeur)), (0, 0)))
+    a = np.pad(a[..., ::-1] / 127.5 - 1, ((0, 0), (0, max(0, LARGEUR_MINI - largeur)), (0, 0)))
     p = s.run(None, {entree: a.transpose(2, 0, 1)[None]})[0][0]
     # Ce qui n'est pas un chiffre (« PV », une icône) compte comme un blanc.
     q = p[:, permis]
+    if not any(signes[k].isalpha() and signes[k] not in SOSIES for k in p.argmax(axis=1)):
+        for k, j in sosies:
+            q[:, j] += p[:, k]
     choix = np.where(q.max(axis=1) >= CONFIANCE, q.argmax(axis=1), 0)
     return "".join(PERMIS[c - 1] for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1]))
 
