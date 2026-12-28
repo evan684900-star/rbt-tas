@@ -24,7 +24,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: parties
-          path: parties_test
+          name: captures
+          path: parties_test/*.png

@@ -88,8 +88,12 @@ try:
 
     s.activer(fen)
     time.sleep(0.5)
-    vue = Capteur().capturer(s.zone(fen))
     sessions.RACINE.mkdir(parents=True, exist_ok=True)
+    vue = Capteur().capturer(s.zone(fen))
+    vue.save(sessions.RACINE / "ouverture.png")
+    print("couleurs à l'ouverture :", len(vue.getcolors(300000)))  # 1 seule : le jeu n'est pas encore dessiné
+    attendre(lambda: sortie, 20, "première balle")
+    vue = Capteur().capturer(s.zone(fen))
     vue.save(sessions.RACINE / "depart.png")  # pour comprendre un échec
     zones = [infos.reperer(vue, (x / 480, 8 / 480, y / 480, 34 / 480), n, "score")
              for n, x, y in (("Attrapées", 14, 128), ("Ratées", 134, 225))]

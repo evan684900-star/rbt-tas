@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -264,3 +266,26 @@ def test_le_robot_se_sert_des_infos():
     assert "R" not in relu.decider(im[10:14], {"Munitions": 1})[0]
     assert "R" not in relu.decider(im[10:14], {"Munitions": 3})[0]
     relu.decider(im[10:14], {"Munitions": None})
+
+
+def test_lecture_avec_les_polices_du_systeme():
+    """Petits chiffres isolés, comme dans un vrai jeu : tout doit être lu juste, à 1 % près."""
+    dossiers = [Path("C:/Windows/Fonts"), Path("/usr/share/fonts")]
+    voulues = {"segoeui.ttf", "segoeuib.ttf", "arial.ttf", "arialbd.ttf", "consola.ttf", "verdana.ttf", "tahoma.ttf",
+               "impact.ttf", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "Carlito-Regular.ttf"}
+    polices = [f for d in dossiers for f in d.rglob("*") if f.name in voulues]
+    if not polices:
+        pytest.skip("aucune police connue")
+    rates, n = [], 0
+    for f in polices:
+        for taille in (14, 16, 24):
+            police = ImageFont.truetype(str(f), taille)
+            for nombre in (0, 1, 2, 3, 7, 8, 10, 11, 29, 100):
+                for texte in (f"{nombre}", f"Ratées : {nombre}"):
+                    g, h, d, b = police.getbbox(texte)
+                    im = Image.new("RGB", (d - g + 12, b - h + 10), "#14213d")
+                    ImageDraw.Draw(im).text((6 - g, 5 - h), texte, font=police, fill="#8d99ae")
+                    lu, n = chiffres.lire_texte(im), n + 1
+                    if chiffres.valeur(lu) != nombre:
+                        rates.append((f.stem, taille, texte, lu))
+    assert len(rates) <= n * 0.01, f"{len(rates)} sur {n} : {rates[:40]}"
