@@ -124,7 +124,12 @@ try:
         p = ratons(vue)
         if p and 100 < p[0] < 540:
             z = (p[0] - 26, p[1] - 17, p[0] + 28, p[1] + 15)
-            exemple = garde.nouvel_exemple(vue, (z[0] / vue.width, z[1] / vue.height, z[2] / vue.width, z[3] / vue.height), "Raton")
+            try:
+                exemple = garde.nouvel_exemple(vue, (z[0] / vue.width, z[1] / vue.height, z[2] / vue.width, z[3] / vue.height), "Raton")
+            except ValueError as x:  # deux ratons sur la photo : refus voulu, on en reprend une comme le ferait le joueur
+                print("photo refusée :", x, flush=True)
+                time.sleep(0.5)
+                continue
             vue.save(sessions.RACINE / "stand.png")
         time.sleep(0.05)
     garde.sauver("Stand", garde.Reglage((0.05, 0, 0.95, 1), "2", [exemple]))
