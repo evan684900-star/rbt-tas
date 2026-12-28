@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import experts, garde, infos, sessions
+from . import consignes, experts, garde, infos, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -151,11 +151,27 @@ class Moteur:
                 pile.append(petite)
             return cerveau.decider(np.stack(pile), lues)
 
-        self._boucle(fenetre, jeu, decider)
+        self._obeir(fenetre, jeu, decider)
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
-        self._boucle(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None, None), True)
+        self._obeir(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None, None), True)
+
+    def _obeir(self, fenetre, jeu, decider, expert=False):
+        """Boucle de jeu où les consignes écrites du joueur corrigent les décisions du robot."""
+        c = consignes.Consignes.du_jeu(jeu)
+
+        def corrige(image, petite, reprise, lues):
+            touches, certitude, vise = decider(image, petite, reprise, lues)
+            if c.regles and not self.etat.main_humaine:
+                touches = c.appliquer(touches, lues, time.perf_counter())
+                if c.arret:
+                    self._stop.set()
+            return touches, certitude, vise
+
+        self._boucle(fenetre, jeu, corrige, expert)
+        if c.arret:
+            self.etat.message = f"Je me suis arrêté, comme demandé : {c.arret}"
 
     def _garder(self, fenetre, jeu):
         reglage = garde.charger(jeu)

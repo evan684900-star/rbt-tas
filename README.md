@@ -67,6 +67,21 @@ Il surveille un endroit pendant que tu es absent, et tire sur les monstres que t
 
 Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
 
+### Lui écrire des consignes
+
+Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre tout de suite ce que le robot a compris.
+
+- `n'appuie jamais sur E`
+- `pas plus d'un E toutes les 10 secondes`
+- `appuie sur R toutes les 30 secondes`
+- `si ma vie passe sous 30, recule`
+- `si munitions = 0, appuie sur R`
+- `si ma vie passe sous 10, arrête-toi`
+
+Les « si » marchent avec les infos que tu lui as montrées à l'écran. Une barre se compte en pour cent. Il suit ces
+consignes quand il joue tout seul, pas pendant la garde ni les missions. Il ne comprend que ces tournures : tes
+explications (« parce que… ») sont ignorées.
+
 ### Les stockages de Territory Control 2
 
 Ouvre un stockage dans le jeu, puis clique sur **Lire un stockage (TC2)**. Le robot reconnaît les objets grâce aux

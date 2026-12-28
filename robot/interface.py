@@ -8,10 +8,10 @@ from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+    QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, experts, garde, infos, maj, missions, objets, recettes, sessions, stockage
+from . import analyses, consignes, experts, garde, infos, maj, missions, objets, recettes, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -48,7 +48,7 @@ QPushButton#nav:hover { background: #1f1f1f; }
 QPushButton#nav:checked { background: #262626; font-weight: 600; }
 QComboBox { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox:focus { border-color: #84b9f3; }
-QLineEdit#cherche, QSpinBox { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
+QLineEdit#cherche, QSpinBox, QPlainTextEdit { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 7px 10px; }
 QComboBox::drop-down { border: 0; width: 22px; }
 QComboBox QAbstractItemView { background: #262626; border: 1px solid #363636; selection-background-color: #1b64be; }
 QProgressBar { background: #0e2a4d; border: 0; border-radius: 4px; max-height: 8px; min-height: 8px; }
@@ -606,6 +606,44 @@ class DialogueMission(QDialog):
         return self.ou.currentData()
 
 
+class DialogueConsignes(QDialog):
+    """Des consignes écrites, une par ligne, avec ce que le robot en a compris."""
+
+    def __init__(self, parent, jeu):
+        super().__init__(parent)
+        self.setWindowTitle("Mes consignes")
+        self.resize(620, 600)
+        self.jeu, self.zones = jeu, infos.a_surveiller(jeu, (1920, 1080))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Mes consignes", "soustitre"))
+        v.addWidget(texte("Une par ligne. Je les suis quand je joue tout seul, pas pendant la garde ni les missions. Je connais "
+                          "quelques tournures, pas tout le français : regarde en bas ce que j'ai compris.", "doux", True))
+        self.texte = QPlainTextEdit(consignes.charger(jeu))
+        self.texte.setPlaceholderText(consignes.EXEMPLES)
+        self.texte.textChanged.connect(self.verifier)
+        v.addWidget(self.texte, 1)
+        self.compris = texte("", "doux", True)
+        self.compris.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(self.compris)
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        ligne.addWidget(bouton("Enregistrer", self.accept, "principal"))
+        v.addLayout(ligne)
+        self.verifier()
+
+    def verifier(self):
+        lues = consignes.lire(self.texte.toPlainText(), self.zones)
+        self.compris.setText("\n".join(f"✓ {r}" if isinstance(r, consignes.Regle) else f"✗ « {l[:50]} » : {r}" for l, r in lues)
+                             or "Rien d'écrit pour l'instant. En gris, des exemples.")
+
+    def accept(self):
+        consignes.sauver(self.jeu, self.texte.toPlainText())
+        super().accept()
+
+
 class DialogueRecette(QDialog):
     """« Prépare telle recette dans tel bâtiment » : le robot rapporte tous les ingrédients."""
 
@@ -756,6 +794,8 @@ class PageJouer(QWidget):
         self.b_zones = bouton("Montrer des infos à l'écran", self.montrer_infos)
         ligne.addWidget(self.info_zones, 1)
         ligne.addWidget(self.b_zones)
+        self.b_consignes = bouton("Mes consignes", self.ecrire_consignes)
+        ligne.addWidget(self.b_consignes)
         self.b_garde = bouton("Régler la garde", self.regler_garde)
         ligne.addWidget(self.b_garde)
         self.b_stock = bouton("Lire un stockage (TC2)", self.lire_stockage)
@@ -898,6 +938,7 @@ class PageJouer(QWidget):
         self.b_voir.setEnabled(libre and fen and jeu)
         self.b_zones.setEnabled(libre and fen and jeu)
         self.b_garde.setEnabled(libre and fen and jeu)
+        self.b_consignes.setEnabled(libre and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
         self.b_mission.setEnabled(libre and fen and jeu)
         self.b_recette.setEnabled(libre and fen and jeu)
@@ -910,6 +951,9 @@ class PageJouer(QWidget):
     # --- actions ---
     def montrer_infos(self):
         self._photographier(500, self._choisir_infos)  # le temps que le jeu passe devant
+
+    def ecrire_consignes(self):
+        DialogueConsignes(self.window(), self.nom_jeu()).exec()
 
     def regler_garde(self):
         self._photographier(500, self._choisir_garde)
