@@ -88,7 +88,10 @@ try:
 
     s.activer(fen)
     time.sleep(0.5)
-    zones = [infos.reperer(Capteur().capturer(s.zone(fen)), (x / 480, 8 / 480, y / 480, 34 / 480), n, "score")
+    vue = Capteur().capturer(s.zone(fen))
+    sessions.RACINE.mkdir(parents=True, exist_ok=True)
+    vue.save(sessions.RACINE / "depart.png")  # pour comprendre un échec
+    zones = [infos.reperer(vue, (x / 480, 8 / 480, y / 480, 34 / 480), n, "score")
              for n, x, y in (("Attrapées", 14, 128), ("Ratées", 134, 225))]
     infos.sauver(NOM, zones)
 
