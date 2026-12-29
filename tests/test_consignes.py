@@ -82,7 +82,7 @@ def resume(r):
     if r.genre == "si":
         quoi = {"touche": r.touche, "interdire": f"interdire{r.sens}" if r.sens else f"interdire {r.touche}",
                 "aller": f"aller{r.sens}", "seulement": f"seulement {r.touche}", "que": f"que {r.touche}"}.get(r.action, r.action)
-        return f"si {quoi} " + ("coup" if r.signe == "coup" else f"{r.signe} {r.seuil:g}")
+        return f"si {quoi} " + ("coup" if r.signe == "coup" else f"{r.signe} {r.seuil:g}") + (f" /{r.delai:g}" if r.delai else "")
     if r.genre == "duree" or r.sens:
         return f"duree {r.delai:g}" if r.genre == "duree" else f"{r.genre}{r.sens}"
     return f"{r.genre} {r.touche}" + (f" {r.delai:g}" if r.genre in ("repeter", "espacer") and r.delai != 0.5 else "")
@@ -179,6 +179,12 @@ def test_se_soigner_sans_bouger():
     """E reste enfoncé 2,6 s sans bouger, une fois toutes les 5 s, même si la vie remonte entre-temps."""
     _, t = jouer(["soigne-toi quand tu es blessé"], {"D", "J"}, {"Ma vie": 0.4}, images=75)
     assert all(x == {"E", "J"} for x in t[:38]) and all(x == {"D", "J"} for x in t[42:])
+
+
+def test_condition_avec_un_rythme():
+    _, t = jouer(["si ma vie est basse, esquive toutes les 2 secondes"], {"D"}, {"Ma vie": 0.2}, images=89)
+    appuis = ["L" in x for x in t]
+    assert appuis[0] and sum(b and not a for a, b in zip([False] + appuis, appuis)) == 3
 
 
 def test_reagir_a_un_coup():

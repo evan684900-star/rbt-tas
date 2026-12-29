@@ -50,7 +50,7 @@ _NOMBRES = {"une": 1, "un": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "s
             "trente": 30, "quarante": 40, "cinquante": 50, "soixante": 60}
 _ORDRES = (r"(?:il )?(?:ne )?faut|pas d|sans\b|surtout|plus d|tu\b|evite|jamais|interdi|(?:tu )?(?:te |t')?(?:soigne|enfui|arrete)|recule|fuis|fuit|enfuis|arrete|stop|appuie|utilise|clique|tire\b|saute|va\b|reste\b|ne\b|n'|bouge|soigne|esquive|attaque")
 _RACCOURCIS = [(r"^(?:(?:genre|bah|ben|bon|nan|non|ok|alors|mais|et|donc|puis|surtout),? )+(?=\w)", ""), (r"\bvie elle\b", "vie"),
-               (r"\btemps? en temps?\b", "temps en temps"), (r"\bjamai\b", "jamais"), (r"\bar+et+e(s?)\b", r"arrete\1"),
+               (r"\bt(?:em)?ps? en t(?:em)?ps?\b", "temps en temps"), (r"\bjamai\b", "jamais"), (r"\bar+et+e(s?)\b", r"arrete\1"),
                (r"\bdemi[- ]tour\b", "demi-tour"), (r"\bta (?=peu|plus|presque|moins|\d)", "t'as "),
                (r"\bj(?:me|m')\s?", "je me "), (r"\b(?:a )?chaque fois qu", "quand qu"), (r"\bquand que? ?'?", "quand "),
                (r"\bs'il", "si il"), (r"\b(lorsqu|des qu|tant qu)'", r"\1e "), (r"\bbcp\b", "beaucoup"), (r"\bsi jamais\b", "si"),
@@ -107,7 +107,8 @@ class Regle:
             return f"{t} : pas plus d'une fois toutes les {self.delai:g} secondes."
         if self.genre == "repeter":
             return f"J'appuierai sur {t}{tenue} toutes les {self.delai:g} secondes."
-        quoi = {"touche": f"j'appuie sur {t}{tenue}", "interdire": f"je ne vais pas vers {cote}" if self.sens else f"je n'utilise pas {t}", "immobile": "je ne bouge plus",
+        rythme = f" toutes les {self.delai:g} secondes" if self.delai else ""
+        quoi = {"touche": f"j'appuie sur {t}{tenue}{rythme}", "interdire": f"je ne vais pas vers {cote}" if self.sens else f"je n'utilise pas {t}", "immobile": "je ne bouge plus",
                 "seulement": f"j'appuie sur {t}{tenue}, et jamais autrement", "que": f"j'ai le droit d'utiliser {t}, et jamais autrement",
                 "aller": f"je vais vers {cote}", "reculer": "je pars dans l'autre sens", "arreter": "je m'arrête"}[self.action]
         if self.signe == "coup":
@@ -287,7 +288,7 @@ def _faire(t, c, connues):
         return Regle("si", action="arreter", **c)
     if re.search(r"\bimmobile\b|\b(?:arrete|evite)[sr]? de (?:bouger|marcher|avancer)\b|\b(?:bouge|bouger|bouges)\b.*\b(?:pas|plus)\b", t):
         return Regle("si", action="immobile", **c)
-    a, sens = _action(t, connues), _sens(t)
+    a, sens = _action(re.sub(rf"(?:tou(?:te)?s les|chaque) {_DUREE}", "tout", t), connues), _sens(t)
     if _NEGATION.search(t):
         if sens:
             return Regle("si", action="interdire", sens=sens, **c)
@@ -297,7 +298,7 @@ def _faire(t, c, connues):
         return Regle("si", action="reculer", **c)
     if sens:
         return Regle("si", action="aller", sens=sens, **c)
-    return (Regle("si", a[0], action="touche", tenir=a[1], **c) if a else
+    return (Regle("si", a[0], _delai(t) or 0.0, action="touche", tenir=a[1], **c) if a else
             "Je n'ai pas compris quoi faire : cite une touche, une action, « recule » ou « arrête-toi ».")
 
 
@@ -541,7 +542,7 @@ class Consignes:
                     if not (r.tenir and self.en_cours.get(k, 0) > maintenant):
                         interdits.add(r.touche)
                 if r.action in ("touche", "seulement") and (vraie or r.tenir and self.en_cours.get(k, 0) > maintenant):
-                    ajouts |= self._appuyer(k, r, maintenant, _ENTRE_SOINS if r.tenir else _ENTRE_APPUIS)
+                    ajouts |= self._appuyer(k, r, maintenant, r.delai or (_ENTRE_SOINS if r.tenir else _ENTRE_APPUIS))
                 elif not vraie:
                     continue
                 elif r.action == "arreter":

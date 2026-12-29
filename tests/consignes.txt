@@ -692,8 +692,39 @@ si ma vie passe sous 50, soigne-toi. si elle passe sous 20, fuis|si E < 50;?
 attaque sans arrêt mais ne saute pas|?
 ne saute pas mais attaque sans arrêt|?
 attaque sans arrêt sauf quand ma vie est basse|si interdire J < 30
-attaque sans arrêt si ma vie est pleine|si J > 90
+attaque sans arrêt si ma vie est pleine|si J > 90 /0.5
 joue 5 minutes sans sauter|?
 va à droite sans attaquer|?
 va à droite sans t'arrêter|?
 saute sans attaquer toutes les 3 secondes|?
+tu peux frapper toutes les 2 sec stp|repeter J 2
+si t'es blesser soigne toi|si E < 60
+jamais de dash stp|interdire L
+evite les sauts|?
+balance une onde de tps en tps|repeter R 10
+va pas a droite kan ta peu de vie|si interdire1 < 30
+arrete toi si tu vas mourir|si arreter < 20
+arrête toi avant de mourir|?
+soigne toi avant d'attaquer|?
+soigne toi direct quand tu descends sous 50|?
+quand ma vie descend sous 50 soigne toi direct|si E < 50
+reste loin des monstres|?
+cours quand t'es blessé|si MAJ < 60
+marche ne cours pas|interdire MAJ
+parle à tout le monde|?
+appuie sur E pour parler|?
+appuie sur E quand la touche E s'affiche|?
+clique sur le bouton jouer|?
+appuie sur entrée si ça bloque|?
+appuie sur entrée toutes les 20 secondes si ça bloque|?
+esquive toutes les 5 secondes si ma vie est basse|si L < 30 /5
+si ma vie passe sous 30, esquive toutes les 5 secondes|si L < 30 /5
+attaque tout le temps si ma vie dépasse 50|si J > 50 /0.5
+fais rien si ma vie est basse|?
+fais une pause toutes les 5 minutes|?
+arrête après 3 morts|?
+recommence quand tu meurs|?
+quand tu meurs, appuie sur entrée|?
+vision toutes les 12 secondes|repeter A 12
+parade quand on me frappe|?
+bloque quand on me frappe|?
