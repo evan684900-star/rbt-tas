@@ -148,6 +148,7 @@ class Moteur:
             self.etat.message = "Je réfléchis à tes parties…"
             raisons.comprendre(jeu, self._stop.is_set)
             self.etat.message = ""
+        cerveau.leger()
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
 
         def decider(image, petite, reprise, lues):

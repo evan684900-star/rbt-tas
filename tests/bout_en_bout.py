@@ -49,7 +49,9 @@ def essai(lancer, secondes, nom):
     time.sleep(secondes)
     m.arreter(attendre=True)
     r = np.subtract(score(), avant)
-    print(f"{nom:13} (attrapées, ratées) :", r, "|", m.etat.message)
+    vues = sessions.charger_donnees(m.etat.derniere_session)["temps"]
+    print(f"{nom:13} (attrapées, ratées) :", r, "|", m.etat.message, f"| {len(vues) / vues[-1]:.1f} images/s, "
+          f"plus long trou {np.diff(vues).max():.2f} s")
     assert not m.etat.erreur, m.etat.message
     time.sleep(0.2)
     s.touches_enfoncees(["GAUCHE", "DROITE"])

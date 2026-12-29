@@ -20,6 +20,7 @@ MIN_IMAGES = 450    # environ 30 s de jeu
 MIN_APPUIS = 2
 POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
+COEURS = torch.get_num_threads()
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -259,6 +260,12 @@ class Cerveau:
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
+    @staticmethod
+    def leger():
+        """À appeler avant de jouer. Le jeu occupe déjà les cœurs : à plusieurs, chaque décision attendrait le plus
+        lent et se figerait parfois 80 ms, alors qu'un seul cœur décide en 2 ms."""
+        torch.set_num_threads(1)
+
     def oublier(self):
         """À appeler quand la partie reprend ailleurs : l'ancienne cible ne compte plus."""
         self.chaleur, self.cible, self.clics = None, None, set()
@@ -374,6 +381,7 @@ def _varier(x, marge=3):
 
 def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
     """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
+    torch.set_num_threads(COEURS)
     ex = charger_exemples(jeu)
     noms, images, touches, piles, noms_infos, lues = ex.noms, ex.images, ex.touches, ex.piles, ex.noms_infos, ex.lues
     controle, poids = ex.controle, ex.poids

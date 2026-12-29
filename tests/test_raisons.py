@@ -137,6 +137,23 @@ def test_coince_il_va_voir_ailleurs():
     assert not f.bilan["figes"] and all(x == {"DROITE"} for x in s)
 
 
+def test_il_campe_malgre_une_bougie_qui_bouge():
+    """Le décor ne change pas, mais un petit truc s'agite : il doit quand même partir, en sautant."""
+    scene = np.repeat(FOND[:1], 60, axis=0).copy()
+    for i in range(60):
+        scene[i, 40:52, 8:20] = 255 * (i % 2)
+    habitudes = {"repetitions": {}, "fige": 60, "lieu": 6.8, "elan": "ESPACE", "marche": ["DROITE", "GAUCHE"]}
+
+    def essai(h):
+        f = Reflexion([], h)
+        return f, [f.appliquer(set(), scene[i % 60], {}, i / 15) for i in range(600)]
+    f, s = essai(habitudes)
+    assert f.bilan["figes"] >= 2 and not any(s[:150])
+    assert any("DROITE" in x for x in s) and any("GAUCHE" in x for x in s) and appuis(s, "ESPACE") >= 4
+    f, s = essai({**habitudes, "lieu": 200})        # jeu à décor fixe : rester là est normal
+    assert not f.bilan["figes"] and not any(s)
+
+
 def test_sans_rien_savoir_il_ne_touche_a_rien():
     f = Reflexion([], {})
     assert f.appliquer({"E", "B"}, FOND[0], {}, 0.0) == {"E", "B"} and f.bilan_ecrit() == ""

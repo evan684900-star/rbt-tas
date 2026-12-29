@@ -96,6 +96,11 @@ def pareil(a, b):
     return e.max() < 25 and e.mean() < 3
 
 
+def autre_lieu(a, b):
+    """Le décor a vraiment changé, pas seulement une bougie ou un personnage qui s'agite."""
+    return np.abs(a - b).mean() > 12
+
+
 def _charger(jeu):
     """Les images jouées par l'humain, bout à bout : touches, infos à la bonne échelle, coups reçus."""
     liste = [s for s in sessions.lister(jeu) if s["images_humaines"] and any(t["appuis"] for t in s["touches"])]
@@ -313,16 +318,22 @@ def chercher(jeu, stop=lambda: False):
 
 def _habitudes(parties, touches):
     """Ce que le joueur ne dépasse jamais : appuis répétés devant le même écran, temps sans que rien ne bouge."""
-    repetitions, fige, marche = {}, 0.0, {}
+    repetitions, fige, marche, lieu, elan = {}, 0.0, {}, 0.0, {}
     for p in parties:
         sig = p["images"].reshape(p["n"], 21, 4, 21, 4).mean(axis=(2, 4), dtype=np.float32)
-        ref, depuis = 0, 0
+        ref, depuis, ici = 0, 0, 0
         for i in range(p["n"]):
+            if not p["humain"][i] or p["segments"][i] != p["segments"][ici] or autre_lieu(sig[i], sig[ici]):
+                ici = i
+            lieu = max(lieu, (i - ici) / IPS)
             if not p["humain"][i] or p["segments"][i] != p["segments"][ref] or not pareil(sig[i], sig[ref]):
                 ref, depuis = i, i
             fige = max(fige, (i - depuis) / IPS)
+        en_marche = np.any([p["touches"][t] for t in touches if t in MARCHE] or [np.zeros(p["n"], bool)], axis=0) & p["humain"]
         for t in touches:
             d = _debuts(p["touches"][t] & p["humain"])
+            if t not in MARCHE and t not in CLICS:
+                elan[t] = elan.get(t, 0) + int(en_marche[d].sum())
             if t in MARCHE:
                 marche[t] = marche.get(t, 0) + int(p["touches"][t].sum())
                 continue
@@ -333,7 +344,8 @@ def _habitudes(parties, touches):
                     e = np.abs(sig[proches] - sig[i])
                     k = int(((e.max(axis=(1, 2)) < 25) & (e.mean(axis=(1, 2)) < 3)).sum())
                     repetitions[t] = max(repetitions.get(t, 0), k)
-    return {"repetitions": repetitions, "fige": round(fige, 1),
+    return {"repetitions": repetitions, "fige": round(fige, 1), "lieu": round(lieu, 1),
+            "elan": max(elan, key=elan.get) if elan and max(elan.values()) >= MINI else None,
             "marche": [t for t in sorted(marche, key=marche.get, reverse=True) if marche[t] > IPS]}
 
 
@@ -382,6 +394,11 @@ class Reflexion:
         self.raisons = [r for r in raisons if not r.refusee]
         self.repetitions, self.marche = habitudes.get("repetitions", {}), habitudes.get("marche", [])
         self.patience = max(8.0, 1.5 * habitudes.get("fige", 0.0))
+        # Un jeu à décor fixe n'a qu'un seul lieu : rester sur place y est normal.
+        lieu = habitudes.get("lieu", 1e9)
+        self.ennui = max(12.0, 1.5 * lieu) if lieu < 60 else 1e9
+        self.elan = habitudes.get("elan")       # la touche que le joueur ajoute le plus en marchant, souvent le saut
+        self.ici, self.ici_depuis = None, 0.0
         self.actif = bool(habitudes)
         self.pense = ""         # ce que le robot dirait s'il parlait
         self.bilan = {"inutiles": 0, "rappels": 0, "boucles": 0, "figes": 0}
@@ -403,7 +420,7 @@ class Reflexion:
 
     def reprendre(self):
         """La partie a repris ailleurs : l'écran d'avant ne compte plus."""
-        self.vue, self.avant, self.sortie, self.vraies = None, set(), (0.0, None), {}
+        self.vue, self.ici, self.avant, self.sortie, self.vraies = None, None, set(), (0.0, None), {}
 
     def _etat(self, r, lues, t):
         """True, False, ou None si on ne sait pas. Près du seuil, on ne tranche pas."""
@@ -497,7 +514,7 @@ class Reflexion:
 
     def _partir(self, t):
         if self.marche:
-            self.sortie = (t + 1.5 + 0.5 * min(self.sorties, 3), self.marche[self.sorties % min(2, len(self.marche))])
+            self.sortie = (t + 1.5 + 0.75 * min(self.sorties, 6), self.marche[self.sorties % min(2, len(self.marche))])
             self.sorties += 1
 
     def _rappels(self, touches, lues, t):
@@ -540,7 +557,14 @@ class Reflexion:
             self.vue_depuis = t
             self.bilan["figes"] += 1
             self._partir(t)
+        if self.ici is None or autre_lieu(self.ici, sig):
+            self.ici, self.ici_depuis, self.sorties = sig, t, 0
+        elif t - self.ici_depuis > self.ennui and t > self.sortie[0] + 2:   # il laisse au réseau le temps de reprendre
+            self.bilan["figes"] += 1
+            self._partir(t)
         if t < self.sortie[0] and self.sortie[1]:
             touches = touches - set(MARCHE) | {self.sortie[1]}
+            if self.elan and t % 0.8 < 0.4 and not any(r.touche == self.elan and r.stricte for r in self.raisons):
+                touches.add(self.elan)
             self.pense = self.pense or "Plus rien ne bouge ici, je vais voir ailleurs."
         return touches
