@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import consignes, experts, garde, infos, manette, sessions
+from . import consignes, experts, garde, infos, manette, raisons, sessions
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -38,6 +38,7 @@ class Etat:
     appuis_minute: float = 0.0
     touches: set = field(default_factory=set)
     certitude: float | None = None
+    pense: str = ""             # pourquoi le robot fait ce qu'il fait
     progres: float = 0.0
     reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
     apercu: Image.Image | None = None
@@ -130,28 +131,48 @@ class Moteur:
                 e.reste = passe * (1 - part) / part
 
         c = entrainer(jeu, progres, self._stop.is_set)
+        trouvees = [] if c is None else raisons.comprendre(jeu, self._stop.is_set)
         e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
                      "J'ai appris !" + ("" if c.fidelite is None else f" Fidélité à ton style : {c.fidelite * 100:.0f} %.")
                      + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else "")
                      + (f" Je vise à {c.precision * 100:.0f} % de l'écran près." if c.precision is not None else "")
-                     + (f" Coups reçus étudiés : {c.coups}." if c.coups else ""))
+                     + (f" Coups reçus étudiés : {c.coups}." if c.coups else "")
+                     + (f" J'ai compris {len(trouvees)} de tes raisons." if len(trouvees) > 1 else
+                        " J'ai compris une de tes raisons." if trouvees else ""))
 
     def _jouer(self, fenetre, jeu):
         cerveau = Cerveau.charger(jeu)
         if cerveau is None:
             raise DonneesInsuffisantes("Je n'ai encore rien appris sur ce jeu.")
-        pile = deque(maxlen=PILE)
+        if not raisons.existe(jeu):     # entraîné avec une version qui ne cherchait pas les raisons
+            self.etat.message = "Je réfléchis à tes parties…"
+            raisons.comprendre(jeu, self._stop.is_set)
+            self.etat.message = ""
+        reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
 
         def decider(image, petite, reprise, lues):
+            nonlocal dit
             if reprise:
                 pile.clear()
                 cerveau.oublier()
             pile.append(petite)
             while len(pile) < PILE:
                 pile.append(petite)
-            return cerveau.decider(np.stack(pile), lues)
+            touches, certitude, vise = cerveau.decider(np.stack(pile), lues)
+            if reprise or self.etat.main_humaine:
+                reflexion.reprendre()
+            if not self.etat.main_humaine:
+                t = time.perf_counter()
+                vie = next((z.nom for z, _ in self.etat.infos if z.role == "vie"), None)
+                touches = reflexion.appliquer(touches, petite, {z.nom: v for z, v in self.etat.infos}, t, vie)
+                if reflexion.pense:
+                    self.etat.pense, dit = reflexion.pense, t
+                elif t - dit > 2:       # le temps de lire
+                    self.etat.pense = ""
+            return touches, certitude, vise
 
         self._obeir(fenetre, jeu, decider)
+        self.etat.message += reflexion.bilan_ecrit()
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, recettes, sessions, stockage
+from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, recettes, raisons, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
@@ -649,6 +649,55 @@ class DialogueConsignes(QDialog):
         super().accept()
 
 
+class DialogueRaisons(QDialog):
+    """Ce que le robot a compris des raisons du joueur, qui peut dire quand c'est faux."""
+
+    def __init__(self, parent, jeu):
+        super().__init__(parent)
+        self.setWindowTitle("Ce que j'ai compris")
+        self.setMinimumWidth(640)
+        self.jeu = jeu
+        self.raisons, self.habitudes = raisons.charger(jeu)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(12)
+        v.addWidget(texte("Pourquoi tu fais ce que tu fais", "soustitre"))
+        v.addWidget(texte("Je compare tes appuis avec ta vie, tes infos à l'écran et les coups reçus. Quand je joue, je m'en sers "
+                          "pour ne pas presser une touche pour rien et ne pas oublier un geste utile. Si je me trompe, dis-le-moi.",
+                          "doux", True))
+        self.cases = []
+        for r in self.raisons:
+            ligne, b = QHBoxLayout(), bouton("", lambda _=False, k=len(self.cases): self.basculer(k))
+            t = texte("", "", True)
+            ligne.addWidget(t, 1)
+            ligne.addWidget(b)
+            v.addLayout(ligne)
+            self.cases.append((r, t, b))
+            self._montrer(r, t, b)
+        if not self.raisons:
+            v.addWidget(texte("Je n'ai trouvé aucune raison assez nette pour l'instant. Pour m'aider : entoure ta vie et tes "
+                              "munitions avec « Montrer des infos à l'écran », joue 10 minutes, puis clique sur « Entraîne-toi »."
+                              if raisons.existe(jeu) else "Je cherche tes raisons à la fin de chaque entraînement. Clique sur « Entraîne-toi ».",
+                              "", True))
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        ligne.addWidget(bouton("Fermer", self.accept, "principal"))
+        v.addLayout(ligne)
+
+    @staticmethod
+    def _montrer(r, t, b):
+        details = (" Tu ne le fais jamais autrement, donc moi non plus." if r.stricte else "") + \
+                  (" Tu le fais presque à chaque fois, donc j'y penserai." if r.reflexe else "")
+        t.setText(f"✗ {r} Tu m'as dit que c'est faux, je n'en tiens pas compte." if r.refusee else f"✓ {r}{details}")
+        b.setText("En fait, c'est vrai" if r.refusee else "C'est faux")
+
+    def basculer(self, k):
+        r, t, b = self.cases[k]
+        r.refusee = not r.refusee
+        self._montrer(r, t, b)
+        raisons.sauver(self.jeu, self.raisons, self.habitudes)
+
+
 class DialogueManette(QDialog):
     """Quelle touche du clavier fait la même chose que chaque bouton de la manette."""
 
@@ -865,6 +914,8 @@ class PageJouer(QWidget):
         ligne.addWidget(self.b_zones)
         self.b_consignes = bouton("Mes consignes", self.ecrire_consignes)
         ligne.addWidget(self.b_consignes)
+        self.b_raisons = bouton("Ce que j'ai compris", self.voir_raisons)
+        ligne.addWidget(self.b_raisons)
         self.b_manette = bouton("Ma manette", self.regler_manette)
         ligne.addWidget(self.b_manette)
         self.b_garde = bouton("Régler la garde", self.regler_garde)
@@ -1010,6 +1061,7 @@ class PageJouer(QWidget):
         self.b_zones.setEnabled(libre and fen and jeu)
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_consignes.setEnabled(libre and jeu)
+        self.b_raisons.setEnabled(libre and jeu)
         self.b_manette.setEnabled(libre and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
         self.b_mission.setEnabled(libre and fen and jeu)
@@ -1026,6 +1078,9 @@ class PageJouer(QWidget):
 
     def ecrire_consignes(self):
         DialogueConsignes(self.window(), self.nom_jeu()).exec()
+
+    def voir_raisons(self):
+        DialogueRaisons(self.window(), self.nom_jeu()).exec()
 
     def regler_manette(self):
         DialogueManette(self.window(), self.nom_jeu()).exec()
@@ -1146,7 +1201,7 @@ class PageJouer(QWidget):
         elif e.main_humaine:
             message = "Tu as la main, je prends des notes. F2 si tu te loupes, F9 pour me la rendre."
         else:
-            message = "Je joue ! F9 pour me corriger, F8 pour m'arrêter."
+            message = f"Je joue ! {e.pense}" if e.pense else "Je joue ! F9 pour me corriger, F8 pour m'arrêter."
         if e.oups and e.mode in ("observation", "jeu"):
             message += f" Ratés oubliés : {e.oups:.0f} s."
         self.etat.setText(message)

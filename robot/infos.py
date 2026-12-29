@@ -101,6 +101,13 @@ class Echelle:
         except (OSError, ValueError, TypeError):
             self.plein = experts.vie_pleine(jeu)
 
+    @classmethod
+    def neuve(cls, nom, plein):
+        """Une échelle déjà réglée, qui n'écrit rien : pour relire une partie enregistrée."""
+        e = cls.__new__(cls)
+        e.nom, e.plein, e.fichier, e.vues, e.juste, e.absente = nom, plein, None, [], None, 0
+        return e
+
     def appliquer(self, lues):
         v = lues.get(self.nom)
         if self.nom is None or v is None:
@@ -116,7 +123,7 @@ class Echelle:
         if len(self.vues) < self.LISSAGE:
             return {**lues, self.nom: self.juste}
         milieu = sorted(self.vues)[self.LISSAGE // 2]
-        if milieu > self.plein * 1.01:
+        if milieu > self.plein * 1.01 and self.fichier:
             self.plein = milieu
             try:
                 self.fichier.parent.mkdir(parents=True, exist_ok=True)

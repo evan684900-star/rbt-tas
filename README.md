@@ -80,6 +80,22 @@ Le robot joue toujours au clavier et à la souris, mais il peut apprendre d'une 
 - Il lui faut une manette Xbox, ou une autre que Windows voit comme une manette Xbox. Le stick droit n'est pas lu.
 - Une partie à la manette enregistrée avant ce réglage ne contient aucun bouton : elle est ignorée à l'entraînement.
 
+### Il cherche pourquoi tu fais ça
+
+À la fin de chaque entraînement, le robot compare tes appuis avec ta vie, tes infos à l'écran et les coups reçus. Il en déduit
+tes raisons, par exemple « tu presses E quand ta vie est sous 40 %, ensuite elle remonte ». Clique sur **Ce que j'ai compris**
+pour les lire, et sur **C'est faux** s'il se trompe.
+
+Quand il joue, il s'en sert pour :
+- garder une touche pour le bon moment, si toi tu ne la presses jamais sans raison ;
+- penser à un geste que tu fais presque à chaque fois, et abandonner après trois essais sans effet ;
+- aller au bout d'une action longue, comme un soin ;
+- arrêter de répéter la même touche devant le même écran, et aller voir ailleurs s'il est coincé.
+
+Pour l'aider, entoure ta vie et tes munitions avec **Montrer des infos à l'écran** avant de jouer : une raison qu'il ne voit pas
+à l'écran, il ne peut pas la deviner. Il lui faut au moins 6 exemples du même geste. Il trouve des liens nets, il ne lit pas
+dans tes pensées : « j'explore pour trouver la sortie » reste hors de sa portée.
+
 ### Lui écrire des consignes
 
 Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre tout de suite ce que le robot a compris.
