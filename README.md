@@ -90,7 +90,11 @@ Quand il joue, il s'en sert pour :
 - garder une touche pour le bon moment, si toi tu ne la presses jamais sans raison ;
 - penser à un geste que tu fais presque à chaque fois, et abandonner après trois essais sans effet ;
 - aller au bout d'une action longue, comme un soin ;
-- arrêter de répéter la même touche devant le même écran, et aller voir ailleurs s'il est coincé.
+- arrêter de répéter la même touche devant le même écran ;
+- repartir s'il campe au même endroit, ou entre deux endroits, bien plus longtemps que toi.
+
+Pendant qu'il joue, la ligne sous l'aperçu dit ce qu'il pense, et le message de fin compte ses corrections. Il explore mieux
+grâce à ça, mais il ne se bat pas mieux pour autant : pour les combats, montre-lui plus de parties.
 
 Pour l'aider, entoure ta vie et tes munitions avec **Montrer des infos à l'écran** avant de jouer : une raison qu'il ne voit pas
 à l'écran, il ne peut pas la deviner. Il lui faut au moins 6 exemples du même geste. Il trouve des liens nets, il ne lit pas
