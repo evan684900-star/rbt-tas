@@ -1,0 +1,54 @@
+# Même chose dans un jeu inconnu : vie en chiffres, infos au nom choisi par le joueur, aucune action connue
+si ma vie passe sous 30, recule|si reculer < 30
+si ma vie passe sous 250, recule|si reculer < 250
+si ma vie est basse, recule|?
+quand je prends un coup, saute|si ESPACE coup
+quand je suis blessé, appuie sur H|?
+si énergie passe sous 20%, arrête de courir|?
+si mon énergie est sous 20, ne cours pas|?
+si l'énergie dépasse 80, cours|?
+si energie < 20 recule|si reculer < 20
+si l'énergie est basse, recule|?
+quand j'ai plus de 100 argent, appuie sur B|si B > 100
+si mon argent dépasse 1000, appuie sur B|si B > 1000
+si argent = 0, arrête-toi|si arreter = 0
+si munitions lourdes passe sous 5, appuie sur R|si R < 5
+si munitions passe sous 5, appuie sur T|si T < 5
+quand munitions lourdes = 0, arrête de tirer|si interdire CLIC_G = 0
+tire tout le temps|repeter CLIC_G
+ne tire jamais|interdire CLIC_G
+tire toutes les 2 secondes|repeter CLIC_G 2
+tire quand munitions > 10|si CLIC_G > 10
+tire seulement si munitions > 10|si seulement CLIC_G > 10
+recharger = R|definir R
+recharge toutes les 30 secondes|?
+attaque sans arrêt|?
+soigne-toi quand ma vie passe sous 50|?
+esquive|?
+va chercher du gras|?
+fabrique une hache|?
+coupe du bois|?
+ouvre le stockage|?
+ne tire pas sur les capybaras|?
+ne tire pas sur les poules|?
+tire sur les ratons|?
+appuie sur E quand t'es à côté d'un stockage|?
+ne reste pas à côté du stockage|?
+n'ouvre pas le stockage en boucle|?
+appuie pas sur E en boucle|?
+appuie pas plus de 2 fois par minute sur E|espacer E 30
+pas plus de 3 E par minute|espacer E 20
+ne bouge pas la souris|?
+bouge moins la souris|?
+arrête de trembler|?
+vise mieux|?
+va vers le haut|?
+appuie sur Z tout le temps|repeter Z
+appuie sur Z et D tout le temps|?
+reste appuyé sur Z|?
+maintiens clic gauche|?
+clique 5 fois par seconde|repeter CLIC_G 0.2
+double clique|?
+maj clic gauche toutes les 10 secondes|?
+appuie sur maj + E toutes les 10 secondes|?
+appuie sur ctrl+A de temps en temps|?

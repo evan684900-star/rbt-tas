@@ -88,12 +88,18 @@ def resume(r):
     return f"{r.genre} {r.touche}" + (f" {r.delai:g}" if r.genre in ("repeter", "espacer") and r.delai != 0.5 else "")
 
 
-def test_des_centaines_de_phrases():
+AUTRE_JEU = [infos.Zone(n, r, t, (0, 0, 1, 1)) for n, r, t in (
+    ("Ma vie", "vie", "nombre"), ("Énergie", "info", "barre"), ("Argent", "score", "nombre"),
+    ("Munitions", "info", "nombre"), ("Munitions lourdes", "info", "nombre"))]
+
+
+@pytest.mark.parametrize("fichier, zones, connues", [("consignes", ZONES, JEU), ("consignes_autre_jeu", AUTRE_JEU, {})])
+def test_des_centaines_de_phrases(fichier, zones, connues):
     """Mieux vaut avouer qu'on ne comprend pas que comprendre de travers."""
     rates = []
-    for ligne in (Path(__file__).parent / "consignes.txt").read_text(encoding="utf8").splitlines()[1:]:
+    for ligne in (Path(__file__).parent / f"{fichier}.txt").read_text(encoding="utf8").splitlines()[1:]:
         phrase, attendu = ligne.rsplit("|", 1)
-        lu = [resume(r) for _, r in consignes.lire(phrase, ZONES, JEU)]
+        lu = [resume(r) for _, r in consignes.lire(phrase, zones, connues)]
         if lu != attendu.split(";") and not (attendu == "?" and set(lu) <= {"?"}):
             rates.append((phrase, attendu, lu))
     assert not rates
@@ -128,7 +134,10 @@ def test_echelle_de_vie(tmp_path, monkeypatch):
     e = infos.Echelle("Jeu", ZONES)
     assert lire(e, *[0.72] * 6)[-1] == 1.0                                  # pleine : 100 %, même si la zone déborde
     assert lire(e, *[0.36] * 6)[-1] == pytest.approx(0.5)
-    assert set(lire(e, 0.0, 0.0, 0.0, 0.24, 0.3, 0.36, 0.36)) == {None}     # menu puis fondu : on ne sait pas
+    assert set(lire(e, 0.0, 0.36, 0.0, 0.0, 0.36)) == {0.5}                 # la barre clignote : même vie
+    assert lire(e, *[0.0] * 16)[-1] is None                                 # caché pour de bon
+    assert set(lire(e, 0.0, 0.0, 0.24, 0.3, 0.36, 0.36)) == {None}          # retour en fondu : on attend
+    lire(e, *[0.36] * 5)
     assert min(lire(e, 0.36, 0.36, 0.36, 0.1, 0.36, 0.36, 0.36, 0.36)) == pytest.approx(0.5)  # clignotement ignoré
     assert lire(e, *[0.05] * 5, 0.0)[-1] == 0.0                             # vraie mort
     assert lire(infos.Echelle("Jeu", ZONES), *[0.36] * 5)[-1] == pytest.approx(0.5)  # échelle retenue

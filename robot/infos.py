@@ -90,6 +90,7 @@ class Echelle:
     on lisse sur un tiers de seconde pour ignorer fondus et clignotements.
     """
     LISSAGE = 5
+    MEMOIRE = 15    # images pendant lesquelles une barre qui clignote garde sa dernière valeur
 
     def __init__(self, jeu, zones):
         self.nom = next((z.nom for z in zones if z.role == "vie" and z.type == "barre"), None)
@@ -107,12 +108,13 @@ class Echelle:
         if v <= VIDE:
             self.vues, self.absente = [], self.absente + 1
             # Vide juste après une vie très basse : c'est une vraie mort. Sinon, un menu.
-            mort = self.juste is not None and self.juste < 0.15 and self.absente <= 15
-            return {**lues, self.nom: 0.0 if mort else None}
+            if self.absente > self.MEMOIRE:
+                self.juste = None
+            return {**lues, self.nom: 0.0 if self.juste is not None and self.juste < 0.15 else self.juste}
         self.absente = 0
         self.vues = (self.vues + [v])[-self.LISSAGE:]
         if len(self.vues) < self.LISSAGE:
-            return {**lues, self.nom: None}
+            return {**lues, self.nom: self.juste}
         milieu = sorted(self.vues)[self.LISSAGE // 2]
         if milieu > self.plein * 1.01:
             self.plein = milieu
@@ -121,8 +123,8 @@ class Echelle:
                 self.fichier.write_text(json.dumps(round(milieu, 4)), encoding="utf8")
             except OSError:
                 pass
-        self.juste = milieu / self.plein
-        return {**lues, self.nom: min(1.0, self.juste)}
+        self.juste = min(1.0, milieu / self.plein)
+        return {**lues, self.nom: self.juste}
 
 
 def noms_utiles(jeu):

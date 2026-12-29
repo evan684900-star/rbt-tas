@@ -43,13 +43,16 @@ _CONTRAIRE = {"<": ">", ">": "<"}
 _ETATS = [(r"m'attaque|\b(?:touch|frapp|tap|attaqu)er\b|(?:pren[ds]*|pris|recu|recoi[st]|subi[st]*|perd[s]*)\b.*\b(?:coups?|degats?|vie|pv|hp)\b|\bvie (?:baisse|diminue)\b|\b(?:me |m'|te |t')(?:\w+ )?(?:touche|frappe|tape)\b", "coup", 0.0),
           (r"presque (?:plus de vie|mort)|va(?:is|s)? mourir|pres de mourir|en train de mourir", "<", 20.0),
           (r"a moitie|moitie de", "<", 50.0),
-          (r"peu de vie|plus beaucoup de vie|vie (?:(?:n'|ne )?(?:est|soit) )?(?:pas )?(?:tres )?bas|manque de vie", "<", 30.0),
+          (r"peu de vie|plus beaucoup de vie|vie (?:(?:n'|ne )?(?:est|soit|devient) )?(?:pas )?(?:tres )?bas|manque de vie", "<", 30.0),
           (r"\bplus (?:du tout )?de vie", "<", 10.0),
           (r"\bbless", "<", 60.0), (r"pleine? (?:de )?vie|vie (?:(?:n'|ne )?(?:est|soit|redevient|devient) )?(?:pas )?(?:pleine|au max)|toute (?:ma|ta|sa) vie|pleine forme", ">", 90.0)]
 _NOMBRES = {"une": 1, "un": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "dix": 10, "quinze": 15, "vingt": 20,
             "trente": 30, "quarante": 40, "cinquante": 50, "soixante": 60}
 _ORDRES = (r"(?:il )?(?:ne )?faut|pas d|sans\b|surtout|plus d|tu\b|evite|jamais|interdi|(?:tu )?(?:te |t')?(?:soigne|enfui|arrete)|recule|fuis|fuit|enfuis|arrete|stop|appuie|utilise|clique|tire\b|saute|va\b|reste\b|ne\b|n'|bouge|soigne|esquive|attaque")
-_RACCOURCIS = [(r"\bj(?:me|m')\s?", "je me "), (r"\b(?:a )?chaque fois qu", "quand qu"), (r"\bquand que? ?'?", "quand "),
+_RACCOURCIS = [(r"^(?:(?:genre|bah|ben|bon|nan|non|ok|alors|mais|et|donc|puis|surtout),? )+(?=\w)", ""), (r"\bvie elle\b", "vie"),
+               (r"\btemps? en temps?\b", "temps en temps"), (r"\bjamai\b", "jamais"), (r"\bar+et+e(s?)\b", r"arrete\1"),
+               (r"\bdemi[- ]tour\b", "demi-tour"), (r"\bta (?=peu|plus|presque|moins|\d)", "t'as "),
+               (r"\bj(?:me|m')\s?", "je me "), (r"\b(?:a )?chaque fois qu", "quand qu"), (r"\bquand que? ?'?", "quand "),
                (r"\bs'il", "si il"), (r"\b(lorsqu|des qu|tant qu)'", r"\1e "), (r"\bbcp\b", "beaucoup"), (r"\bsi jamais\b", "si"),
                # « n'arrête pas de », « n'oublie pas de » : deux négations qui veulent dire oui
                (r"\b(?:ne |n')?(?:t')?arretes? (?:pas|jamais) (?:de |d')(.+)", r"\1 sans arret"), (r"\b(?:ne |n')?oublies? (?:pas|jamais) (?:de |d')", ""),
@@ -124,7 +127,7 @@ def _touche_citee(t):
     if m:
         return m[1].upper()
     # Une lettre seule n'est une touche qu'après un mot qui l'annonce : « il y a » ne parle pas de la touche A.
-    m = re.search(r"\b(?:sur|touche|jamais|jamais au|avec|pas de|plus de|plus d'un|un|le|la|du)\s+[\"'«]?\s*([a-z0-9])\b(?!')", t)
+    m = re.search(r"\b(?:sur|touche|jamais|jamais au|avec|pas de|plus de|plus d'un|un|le|la|du|(?:plus|moins) de \d+)\s+[\"'«]?\s*([a-z]|[0-9](?! ?(?:fois|[a-z]\b)))\b(?!')", t)
     return m[1].upper() if m and m[1].upper() in TOUCHES else None
 
 
@@ -132,7 +135,7 @@ def _delai(t):
     m = re.search(rf"(?:tou(?:te)?s les|chaque) {_DUREE}", t)
     if m:
         return float(m[1].replace(",", ".")) * (60 if m[2].startswith("m") else 1)
-    m = re.search(r"(\d+) fois par (seconde|minute)", t)
+    m = re.search(r"(\d+) (?:fois|[a-z]|\w+) par (seconde|minute)", t)
     if m and int(m[1]):
         return (60 if m[2] == "minute" else 1) / int(m[1])
     return next((d for motif, d in _FREQUENCES if re.search(motif, t)), None)
@@ -146,6 +149,8 @@ def _condition(t, zones):
         return "Une seule condition par phrase : écris une ligne pour chacune."
     if _INVISIBLE.search(t) and not re.search(r"\b(?:me |m')", t):   # « la vie du boss » n'est pas la tienne
         return _MONTRE
+    if re.search(r"\b(?:trop de|plusieurs|\d+) (?:coups?|fois)|\bplusieurs\b|\b(?:perd\w*|gagn\w*)\b.*\d", t):
+        return "Je ne sais pas compter les coups : écris « quand je prends un coup », ou « si ma vie passe sous 30 »."
     vie, faux = next((z for z in zones if z.role == "vie"), None), "faux que" in t
     t = re.sub(r"\b(?:pas|plus) (?:beaucoup|enormement|trop) de vie\b", "peu de vie", t.replace("faux que ", ""))
     t = re.sub(r"\b(?:plus |rien |ne )?(?:que|qu') ?(?=\d)", "moins de ", t)     # « il me reste plus que 20 »
@@ -238,8 +243,28 @@ def _plusieurs(t, connues):
     return len({a for a in (_action(p, connues) or (re.search(_RECULER, p) and "reculer") or _sens(p) for p in parts) if a}) > 1
 
 
+_COMBINAISON = re.compile(r"\b(?:maj|shift|ctrl|control|alt)\b\s*(?:\+|clic|et\b)")
+# « ne tire pas sur les poules » : la cible change tout, et je ne sais pas la reconnaître
+_CIBLE = re.compile(r"\b(?:tir|attaqu|frapp|tap|visa?|visi)\w*\b.*\b(?:sur|contre) (?:les|des|une?|la|le|l') ?(?!touche|fleche|barre)[a-z]{3,}")
+
+
+def _hors_portee(t):
+    """Ce que le robot ne sait pas faire, dit clairement ; None si tout va bien."""
+    if re.search(r"\w.*\bsans\b(?! arret)", t):
+        return "Une seule chose par phrase : écris « va à droite » sur une ligne, « ne saute jamais » sur une autre."
+    if _COMBINAISON.search(t):
+        return "Une seule touche à la fois : je ne sais pas faire les combinaisons."
+    if re.search(r"\bun peu\b|\bvers (?:l'|le |la )?(?:arriere|avant|haut|bas)\b", t):
+        return "Je ne sais pas doser ni viser une direction en faisant ça : montre-le-moi en jouant."
+    if re.search(r"\b(?:gaspill|econom|conserv|gard(?!.*enfonc))\w*", t):
+        return "Dis-moi plutôt à quel rythme : « pas plus d'une fois toutes les 10 secondes »."
+    return _MONTRE if _CIBLE.search(t) else None
+
+
 def _faire(t, c, connues):
     """La règle « si la condition c est vraie, fais t »."""
+    if _hors_portee(t):
+        return _hors_portee(t)
     if re.search(rf"\bsauf\b.+|\b{_SI}\b", t):
         return "Une seule condition par phrase : écris une ligne pour chacune."
     if re.search(r"\bplus d|^(?!.*\b(?:ne|n')).*\bplus$", t) and not re.search(r"\bbouge", t):
@@ -277,7 +302,8 @@ def _faire(t, c, connues):
 
 
 def _nettoyer(ligne, proteges=""):
-    t = _simple(ligne).replace("’", "'").strip(" .!-•*")
+    # split() range aussi les espaces invisibles d'un copier-coller
+    t = " ".join(_simple(ligne).replace("’", "'").split()).strip(" .!-•*")
     for motif, propre in _RACCOURCIS:
         t = re.sub(motif, propre, t)
     t = _POURQUOI.sub("", t).strip(" ,.!")
@@ -332,6 +358,8 @@ def comprendre(ligne, zones=(), connues=None):
         return c if isinstance(c, str) else _faire(faire, c, connues)
     if re.match(rf"{_SI}\b", t):
         return "Mets une virgule entre la condition et ce que je dois faire."
+    if _hors_portee(t):
+        return _hors_portee(t)
     if re.search(r"premi?eres? (?:secondes?|minutes?)|\b(?:minutes?|heures?) et (?:demie?|quart|\d+)", t):
         return "Je ne sais pas faire ça. Pour la durée, écris un seul nombre : « joue pendant 90 minutes »."
     if re.search(r"\b(?:double|triple) saut", t):

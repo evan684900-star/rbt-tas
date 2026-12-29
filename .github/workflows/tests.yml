@@ -61,7 +61,8 @@ jobs:
   publier:
     # Une version n'est publiée que si tous les examens sont réussis.
     needs: [windows, lanceur]
-    if: github.ref_name == github.event.repository.default_branch
+    # « [essai] » dans le message du commit : examen complet, mais rien n'est publié.
+    if: github.ref_name == github.event.repository.default_branch && !contains(github.event.head_commit.message, '[essai]')
     runs-on: ubuntu-latest
     permissions:
       contents: write

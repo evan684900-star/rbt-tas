@@ -573,3 +573,127 @@ si ma vie est basse cache-toi|?
 si ma vie est basse, bois une potion|?
 potion = H|definir H
 quand ma vie est basse, parle plus|?
+1. attaque sans arrêt|repeter J
+2) ne saute jamais|interdire ESPACE
+- esquive toutes les 3 secondes|repeter L 3
+• soigne-toi quand t'es blessé|si E < 60
+👉 attaque tout le temps 🔥|repeter J
+attaque tout le temps 😂😂|repeter J
+ATTAQUE TOUTES LES 3 SECONDES !!!|repeter J 3
+Attaque   toutes   les 3   secondes|repeter J 3
+« saute toutes les 3 secondes »|repeter ESPACE 3
+"n'appuie jamais sur E"|interdire E
+# attaque|?
+attaque, et tout le temps|repeter J
+Quand je suis blessé : soigne-toi|si E < 60
+Quand je suis blessé -> soigne-toi|si E < 60
+blessé = soigne-toi|?
+si blessé, soigne-toi|si E < 60
+si presque mort, fuis|si reculer < 20
+si vie basse, soigne-toi|si E < 30
+vie basse : soigne-toi|?
+si touché, esquive|?
+si je me prends un truc dans la gueule, esquive|?
+si je prends 2 coups, recule|?
+si je prends trop de coups, recule|?
+si je prends des dégâts plusieurs fois, recule|?
+si je perds plus de 20 de vie, recule|?
+si je perds 20% de vie, recule|?
+si je gagne de la vie, attaque|?
+s'il ne me reste plus que 15% de vie, arrête-toi|si arreter < 15
+s'il me reste 15% de vie, arrête-toi|?
+si ma vie est au max, attaque|si J > 90
+si ma vie n'est pas au max, soigne-toi|si E < 90
+si ma vie est supérieure ou égale à 80, attaque|?
+si ma vie >= 80, attaque|si J > 80
+si 30 < ma vie, attaque|?
+si ma vie est environ à 30, recule|?
+si ma vie est vraiment basse, recule|?
+si ma vie est trop basse, recule|?
+si ma vie devient basse, recule|si reculer < 30
+si ma vie est faible, recule|?
+si je suis faible, recule|?
+si je suis en danger, recule|?
+si je suis en vie, attaque|?
+si je suis vivant, attaque|?
+si je suis soigné, attaque|?
+quand je suis blessé et qu'il y a un monstre, fuis|?
+ne fais pas de double saut|?
+ne dash pas|interdire L
+dash souvent|repeter L 3
+dashe quand on me tape|si L coup
+esquive vers l'arrière quand on me tape|?
+recule quand on me tape|si reculer coup
+recule un peu quand on me tape|?
+recule pendant 3 secondes quand on me tape|?
+attaque deux fois puis esquive|?
+alterne attaque et esquive|?
+attaque une fois sur deux|?
+utilise l'onde dès qu'elle est prête|?
+utilise l'onde quand la barre bleue est pleine|?
+quand ma barre d'écho est pleine, utilise l'onde|?
+ne gaspille pas l'onde|?
+ne garde pas l'onde|?
+je veux pas que t'utilises l'onde|interdire R
+tu dois jamais utiliser l'onde|interdire R
+tu dois toujours attaquer|repeter J
+il faut toujours sauter|repeter ESPACE
+il ne faut jamais sauter|interdire ESPACE
+il vaut mieux sauter|?
+ce serait bien que tu sautes de temps en temps|repeter ESPACE 10
+ça sert à rien de sauter|?
+c'est nul de sauter|?
+sauter c'est nul|?
+saute pas stp ça m'énerve|interdire ESPACE
+si tu sautes, attaque|?
+avant de sauter, attaque|?
+après avoir sauté, attaque|?
+en sautant, attaque|?
+attaque en sautant|?
+attaque en l'air|?
+attaque vers le haut|?
+attaque sans arrêt|repeter J
+n’attaque jamais|interdire J
+évite de sauter|interdire ESPACE
+tu peux attaquer genre toutes les 4 secondes|repeter J 4
+jveux que tu sautes jamais|interdire ESPACE
+fait des esquives souvent|repeter L 3
+si jamais t'es en dessous de 25% de vie bah soigne toi|si E < 25
+genre si je suis presque mort tu recules|si reculer < 20
+quand ta vie elle est basse tu te soignes|si E < 30
+si j'ai plus bcp de vie soigne toi vite|si E < 30
+nan mais attaque pas|interdire J
+attaque pas quand t'es blessé stp|si interdire J < 60
+et surtout ne va jamais a gauche|interdire-1
+appuye sur F toutes les 6 secondes|repeter F 6
+apuie sur F toutes les 6 secondes|repeter F 6
+appuis sur F de temps en temp|repeter F 10
+touche F toutes les 6 secondes|repeter F 6
+n'appuit jamais sur F|interdire F
+soigne toi qd ta plus bcp de vie|si E < 30
+kan on te tape esquive|si L coup
+si on tape esquive|?
+saute kan tu prend un cou|?
+jamai E|interdire E
+pas de E stp|interdire E
+arete d'attaquer|interdire J
+aretes toi si ma vie passe sous 10|si arreter < 10
+arrete toi quand ta 10% de vie|?
+va tjr a droite|aller1
+va tjrs a droite et saute souvent|?
+reste pas immobile|?
+fait demi tour si ta peu de vie|si reculer < 30
+sa vie est basse recule|?
+utilise les 4 pouvoirs|?
+utilise la griffe et l'onde quand je suis presque mort|?
+quand je suis presque mort, utilise la griffe et l'onde|si C < 20;si R < 20
+quand on me tape, pare et attaque|si F coup;si J coup
+si ma vie passe sous 50, soigne-toi. si elle passe sous 20, fuis|si E < 50;?
+attaque sans arrêt mais ne saute pas|?
+ne saute pas mais attaque sans arrêt|?
+attaque sans arrêt sauf quand ma vie est basse|si interdire J < 30
+attaque sans arrêt si ma vie est pleine|si J > 90
+joue 5 minutes sans sauter|?
+va à droite sans attaquer|?
+va à droite sans t'arrêter|?
+saute sans attaquer toutes les 3 secondes|?
