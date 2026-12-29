@@ -142,7 +142,7 @@ def test_il_campe_malgre_une_bougie_qui_bouge():
     scene = np.repeat(FOND[:1], 60, axis=0).copy()
     for i in range(60):
         scene[i, 40:52, 8:20] = 255 * (i % 2)
-    habitudes = {"repetitions": {}, "fige": 60, "lieu": 6.8, "elan": "ESPACE", "marche": ["DROITE", "GAUCHE"]}
+    habitudes = {"repetitions": {}, "fige": 60, "lieu": 20, "sur_place": 6.8, "elan": "ESPACE", "marche": ["DROITE", "GAUCHE"]}
 
     def essai(h):
         f = Reflexion([], h)
@@ -150,8 +150,24 @@ def test_il_campe_malgre_une_bougie_qui_bouge():
     f, s = essai(habitudes)
     assert f.bilan["figes"] >= 2 and not any(s[:150])
     assert any("DROITE" in x for x in s) and any("GAUCHE" in x for x in s) and appuis(s, "ESPACE") >= 4
-    f, s = essai({**habitudes, "lieu": 200})        # jeu à décor fixe : rester là est normal
+    f, s = essai({**habitudes, "lieu": 200, "sur_place": 200})      # jeu à décor fixe : rester là est normal
     assert not f.bilan["figes"] and not any(s)
+
+
+def test_un_decor_fixe_n_ennuie_pas():
+    im, t, v, m = joueurs.partie(minutes=0.6)
+    joueurs.sauver("Jeu", np.repeat(im[:1], len(im), axis=0), t, v, m)
+    raisons.comprendre("Jeu")
+    assert Reflexion.du_jeu("Jeu").ennui > 1e6 and Reflexion.du_jeu("Jeu").campement > 1e6
+
+
+def test_les_allers_retours_sont_aussi_du_camping():
+    f = Reflexion([], {"repetitions": {}, "fige": 60, "lieu": 20, "sur_place": 6.8, "elan": None, "marche": ["DROITE", "GAUCHE"]})
+    s = [f.appliquer({"HAUT"}, FOND[(i // 45) % 2], {}, i / 15) for i in range(900)]      # deux endroits, 3 s chacun
+    assert not any("DROITE" in x for x in s[:29 * 15]) and any("DROITE" in x for x in s)
+    f.reprendre()
+    s = [f.appliquer({"HAUT"}, FOND[i // 45], {}, 100 + i / 15) for i in range(900)]        # toujours du nouveau
+    assert all(x == {"HAUT"} for x in s)
 
 
 def test_sans_rien_savoir_il_ne_touche_a_rien():

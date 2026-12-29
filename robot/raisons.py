@@ -20,6 +20,7 @@ LONG = 10               # images : au-delà, la touche est tenue et pas juste ta
 MINI = 6                # décisions vues avant d'oser une raison
 EFFET = 2 * IPS         # images pendant lesquelles on guette le résultat d'un appui
 MEMOIRE = 40.0          # secondes pendant lesquelles le robot se souvient de ce qu'il a déjà tenté
+FIXE = 1e6
 MARCHE = ("DROITE", "GAUCHE", "D", "Q", "A", "Z", "S", "W", "HAUT", "BAS")
 
 
@@ -96,9 +97,31 @@ def pareil(a, b):
     return e.max() < 25 and e.mean() < 3
 
 
-def autre_lieu(a, b):
-    """Le décor a vraiment changé, pas seulement une bougie ou un personnage qui s'agite."""
-    return np.abs(a - b).mean() > 12
+def patience(habitude, mini):
+    """Temps à attendre avant de s'ennuyer."""
+    return max(mini, 1.5 * habitude) if habitude < 60 else 1e9
+
+
+class Lieux:
+    """Les endroits vus récemment. Faire l'aller-retour entre deux endroits connus, c'est encore camper."""
+
+    def __init__(self):
+        self.vus, self.quand = np.zeros((0, 21, 21), np.float32), np.zeros(0)
+        self.ici, self.arrivee = None, 0.0      # l'endroit présent, et depuis quand il y est
+
+    def nouveau(self, sig, t):
+        """True si le décor ne ressemble à aucun de ceux de la dernière minute. Une bougie qui bouge ne compte pas."""
+        if self.ici is None or np.abs(self.ici - sig).mean() > 12:
+            self.ici, self.arrivee = sig, t
+        if len(self.vus):
+            garde = t - self.quand < 60
+            self.vus, self.quand = self.vus[garde], self.quand[garde]
+            connus = np.abs(self.vus - sig).mean(axis=(1, 2)) <= 12
+            if connus.any():
+                self.quand[connus] = t
+                return False
+        self.vus, self.quand = np.concatenate([self.vus, sig[None]]), np.append(self.quand, t)
+        return True
 
 
 def _charger(jeu):
@@ -318,14 +341,18 @@ def chercher(jeu, stop=lambda: False):
 
 def _habitudes(parties, touches):
     """Ce que le joueur ne dépasse jamais : appuis répétés devant le même écran, temps sans que rien ne bouge."""
-    repetitions, fige, marche, lieu, elan = {}, 0.0, {}, 0.0, {}
+    repetitions, fige, marche, lieu, sur_place, elan = {}, 0.0, {}, 0.0, 0.0, {}
+    plus_longue = 0
     for p in parties:
+        plus_longue = max(plus_longue, p["n"] / IPS)
         sig = p["images"].reshape(p["n"], 21, 4, 21, 4).mean(axis=(2, 4), dtype=np.float32)
-        ref, depuis, ici = 0, 0, 0
+        ref, depuis, ici, lieux = 0, 0, 0, Lieux()
         for i in range(p["n"]):
-            if not p["humain"][i] or p["segments"][i] != p["segments"][ici] or autre_lieu(sig[i], sig[ici]):
+            if not p["humain"][i] or p["segments"][i] != p["segments"][ici]:
+                ici, lieux = i, Lieux()
+            elif lieux.nouveau(sig[i], i / IPS):
                 ici = i
-            lieu = max(lieu, (i - ici) / IPS)
+            lieu, sur_place = max(lieu, (i - ici) / IPS), max(sur_place, i / IPS - lieux.arrivee if lieux.ici is not None else 0.0)
             if not p["humain"][i] or p["segments"][i] != p["segments"][ref] or not pareil(sig[i], sig[ref]):
                 ref, depuis = i, i
             fige = max(fige, (i - depuis) / IPS)
@@ -344,7 +371,10 @@ def _habitudes(parties, touches):
                     e = np.abs(sig[proches] - sig[i])
                     k = int(((e.max(axis=(1, 2)) < 25) & (e.mean(axis=(1, 2)) < 3)).sum())
                     repetitions[t] = max(repetitions.get(t, 0), k)
-    return {"repetitions": repetitions, "fige": round(fige, 1), "lieu": round(lieu, 1),
+    # Dans un jeu à décor fixe, rester là est normal, même si la démonstration était courte.
+    if lieu > 0.5 * plus_longue:
+        lieu = sur_place = FIXE
+    return {"repetitions": repetitions, "fige": round(fige, 1), "lieu": round(lieu, 1), "sur_place": round(sur_place, 1),
             "elan": max(elan, key=elan.get) if elan and max(elan.values()) >= MINI else None,
             "marche": [t for t in sorted(marche, key=marche.get, reverse=True) if marche[t] > IPS]}
 
@@ -394,11 +424,10 @@ class Reflexion:
         self.raisons = [r for r in raisons if not r.refusee]
         self.repetitions, self.marche = habitudes.get("repetitions", {}), habitudes.get("marche", [])
         self.patience = max(8.0, 1.5 * habitudes.get("fige", 0.0))
-        # Un jeu à décor fixe n'a qu'un seul lieu : rester sur place y est normal.
-        lieu = habitudes.get("lieu", 1e9)
-        self.ennui = max(12.0, 1.5 * lieu) if lieu < 60 else 1e9
+        self.ennui = patience(habitudes.get("lieu", 1e9), 20.0)             # sans rien voir de nouveau
+        self.campement = patience(habitudes.get("sur_place", 1e9), 12.0)    # sans changer d'endroit
         self.elan = habitudes.get("elan")       # la touche que le joueur ajoute le plus en marchant, souvent le saut
-        self.ici, self.ici_depuis = None, 0.0
+        self.lieux, self.ici_depuis = Lieux(), 0.0
         self.actif = bool(habitudes)
         self.pense = ""         # ce que le robot dirait s'il parlait
         self.bilan = {"inutiles": 0, "rappels": 0, "boucles": 0, "figes": 0}
@@ -420,7 +449,7 @@ class Reflexion:
 
     def reprendre(self):
         """La partie a repris ailleurs : l'écran d'avant ne compte plus."""
-        self.vue, self.ici, self.avant, self.sortie, self.vraies = None, None, set(), (0.0, None), {}
+        self.vue, self.lieux, self.avant, self.sortie, self.vraies = None, Lieux(), set(), (0.0, None), {}
 
     def _etat(self, r, lues, t):
         """True, False, ou None si on ne sait pas. Près du seuil, on ne tranche pas."""
@@ -557,9 +586,9 @@ class Reflexion:
             self.vue_depuis = t
             self.bilan["figes"] += 1
             self._partir(t)
-        if self.ici is None or autre_lieu(self.ici, sig):
-            self.ici, self.ici_depuis, self.sorties = sig, t, 0
-        elif t - self.ici_depuis > self.ennui and t > self.sortie[0] + 2:   # il laisse au réseau le temps de reprendre
+        if self.lieux.nouveau(sig, t):
+            self.ici_depuis, self.sorties = t, 0
+        elif (t - self.ici_depuis > self.ennui or t - self.lieux.arrivee > self.campement) and t > self.sortie[0] + 2:   # il laisse au réseau le temps de reprendre
             self.bilan["figes"] += 1
             self._partir(t)
         if t < self.sortie[0] and self.sortie[1]:
