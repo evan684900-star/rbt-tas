@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import panneau, sessions, stockage
+from . import experts, panneau, sessions, stockage
 
 SEUIL = 0.55          # sur une vraie capture : 0,67 et plus pour les bâtiments présents, 0,34 au plus pour les autres
 SEUIL_ZOOM = 0.7
@@ -202,6 +202,8 @@ def touches_marche(jeu):
         if s["auteur"] == "humain":
             for t in s["touches"]:
                 compte[t["nom"]] = compte.get(t["nom"], 0) + t["appuis"]
+    if not compte and "GAUCHE" in experts.manette(jeu).values():
+        return "GAUCHE", "DROITE"
     gauche = max(("Q", "A", "GAUCHE"), key=lambda n: compte.get(n, 0))
     return gauche, "DROITE" if gauche == "GAUCHE" else "D"
 

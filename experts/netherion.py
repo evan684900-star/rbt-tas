@@ -16,6 +16,9 @@ NOM = "Nétherion"
 MANETTE = {"STICK_GAUCHE": "GAUCHE", "STICK_DROITE": "DROITE", "STICK_HAUT": "HAUT", "STICK_BAS": "BAS", "STICK_FOND": "MAJ",
            "A": "ESPACE", "B": "L", "X": "J", "Y": "E", "LB": "F", "RB": "R", "LT": "C", "RT": "A",
            "L3": "MAJ", "R3": "G", "SELECT": "TAB", "START": None}
+# Le nom des actions, pour les consignes écrites. Se soigner : garder E enfoncé sans bouger.
+ACTIONS = {"attaquer": "J", "frapper": "J", "taper": "J", "esquiver": "L", "dash": "L", "parer": "F", "soigner": ("E", 2.6), "interagir": "E",
+           "parler": "E", "sauter": "ESPACE", "courir": "MAJ", "onde": "R", "griffe": "C", "vision": "A", "suspens": "X"}
 
 
 def echelles(h, l):
@@ -35,6 +38,9 @@ def compter(masque, h, l):
     y0, y1 = np.clip(np.arange(H) - h // 2, 0, H), np.clip(np.arange(H) + h // 2 + 1, 0, H)
     x0, x1 = np.clip(np.arange(L) - l // 2, 0, L), np.clip(np.arange(L) + l // 2 + 1, 0, L)
     return s[y1][:, x1] - s[y0][:, x1] - s[y1][:, x0] + s[y0][:, x0]
+
+
+VIE_PLEINE = 0.7    # au début de l'aventure ; le ruban s'allonge ensuite avec la vie maximale
 
 
 def jauge_vie(l, h):

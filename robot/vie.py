@@ -84,6 +84,8 @@ def coups(vie, nombre=False):
     if len(v) < 12 or not np.isfinite(v).any() or np.nanmax(v) <= 0:
         return []
     plein = np.nanpercentile(v, 98)
+    if plein <= 0:      # barre presque toujours cachée
+        return []
     v = np.nan_to_num(v / plein)
     # Barre disparue (menu, cinématique), parfois en fondu : on garde la valeur d'avant,
     # sauf si la vie était déjà basse, car c'est alors une vraie mort.

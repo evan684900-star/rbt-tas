@@ -84,16 +84,18 @@ Le robot joue toujours au clavier et à la souris, mais il peut apprendre d'une 
 
 Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre tout de suite ce que le robot a compris.
 
-- `n'appuie jamais sur E`
-- `pas plus d'un E toutes les 10 secondes`
-- `appuie sur R toutes les 30 secondes`
-- `si ma vie passe sous 30, recule`
-- `si munitions = 0, appuie sur R`
-- `si ma vie passe sous 10, arrête-toi`
+- `n'appuie jamais sur E`, `pas plus d'un E toutes les 10 secondes`, `appuie sur R de temps en temps`
+- `si ma vie passe sous 30, recule`, `si munitions = 0, appuie sur R`, `quand je prends un coup, saute`
+- `si je suis presque mort, recule et n'appuie pas sur F` (« blessé » : sous 60 %, « peu de vie » : 30 %, « presque mort » : 20 %)
+- `va à droite`, `ne va jamais à gauche`, `joue pendant 10 minutes`
 
-Les « si » marchent avec les infos que tu lui as montrées à l'écran. Une barre se compte en pour cent. Il suit ces
-consignes quand il joue tout seul, pas pendant la garde ni les missions. Il ne comprend que ces tournures : tes
-explications (« parce que… ») sont ignorées.
+**Avec le nom des actions.** Pour Nétherion, le robot les connaît déjà : `attaque sans arrêt`, `soigne-toi quand tu es blessé`,
+`n'utilise jamais la griffe`. Pour un autre jeu, apprends-lui tes mots : `recharger = R`, puis `recharge toutes les 20 secondes`.
+
+Les conditions marchent avec les infos que tu lui as montrées à l'écran. Une barre se compte en pour cent.
+Pour une barre de vie, 100 % est la plus grande vie que le robot a vue : la première fois, commence avec ta vie pleine. Il suit ces
+consignes quand il joue tout seul, pas pendant la garde ni les missions. Ce ne sont que des tournures reconnues, sans IA ni
+Internet : « explore le niveau » ou « évite les pièges » se montrent en jouant, et tes explications (« parce que… ») sont ignorées.
 
 ### Les stockages de Territory Control 2
 

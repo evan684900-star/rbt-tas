@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from . import chiffres, experts, sessions
-from .vie import Jauge
+from .vie import VIDE, Jauge
 
 ROLES = {
     "vie": "Ma vie : si ça baisse, j'ai raté",
@@ -80,6 +80,49 @@ def a_surveiller(jeu, taille):
         if j:
             zones.append(Zone(VIE, "vie", "barre", j.zone, j.vivacite, j.clarte))
     return zones
+
+
+class Echelle:
+    """Vraie part de vie restante : 1 quand la barre est pleine, None quand elle est cachée.
+
+    Une barre pleine n'allume jamais toute la zone entourée, et un menu ou un écran d'histoire
+    la fait disparaître. On retient donc la plus grande valeur vue, d'une partie à l'autre, et
+    on lisse sur un tiers de seconde pour ignorer fondus et clignotements.
+    """
+    LISSAGE = 5
+
+    def __init__(self, jeu, zones):
+        self.nom = next((z.nom for z in zones if z.role == "vie" and z.type == "barre"), None)
+        self.fichier = sessions.dossier_jeu(jeu) / "vie_pleine.json"
+        self.vues, self.juste, self.absente = [], None, 0
+        try:
+            self.plein = float(json.loads(self.fichier.read_text(encoding="utf8")))
+        except (OSError, ValueError, TypeError):
+            self.plein = experts.vie_pleine(jeu)
+
+    def appliquer(self, lues):
+        v = lues.get(self.nom)
+        if self.nom is None or v is None:
+            return lues
+        if v <= VIDE:
+            self.vues, self.absente = [], self.absente + 1
+            # Vide juste après une vie très basse : c'est une vraie mort. Sinon, un menu.
+            mort = self.juste is not None and self.juste < 0.15 and self.absente <= 15
+            return {**lues, self.nom: 0.0 if mort else None}
+        self.absente = 0
+        self.vues = (self.vues + [v])[-self.LISSAGE:]
+        if len(self.vues) < self.LISSAGE:
+            return {**lues, self.nom: None}
+        milieu = sorted(self.vues)[self.LISSAGE // 2]
+        if milieu > self.plein * 1.01:
+            self.plein = milieu
+            try:
+                self.fichier.parent.mkdir(parents=True, exist_ok=True)
+                self.fichier.write_text(json.dumps(round(milieu, 4)), encoding="utf8")
+            except OSError:
+                pass
+        self.juste = milieu / self.plein
+        return {**lues, self.nom: min(1.0, self.juste)}
 
 
 def noms_utiles(jeu):

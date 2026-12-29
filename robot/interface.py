@@ -613,15 +613,19 @@ class DialogueConsignes(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Mes consignes")
         self.resize(620, 600)
-        self.jeu, self.zones = jeu, infos.a_surveiller(jeu, (1920, 1080))
+        self.jeu, self.zones, self.actions = jeu, infos.a_surveiller(jeu, (1920, 1080)), consignes.actions(jeu)
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
         v.setSpacing(10)
         v.addWidget(texte("Mes consignes", "soustitre"))
         v.addWidget(texte("Une par ligne. Je les suis quand je joue tout seul, pas pendant la garde ni les missions. Je connais "
-                          "quelques tournures, pas tout le français : regarde en bas ce que j'ai compris.", "doux", True))
+                          "beaucoup de tournures, pas tout le français : regarde en bas ce que j'ai compris.", "doux", True))
+        if self.actions:
+            v.addWidget(texte("Dans ce jeu, je sais : " + ", ".join(self.actions) + ".", "", True))
+        else:
+            v.addWidget(texte("Apprends-moi les actions de ton jeu en écrivant par exemple : attaquer = J", "", True))
         self.texte = QPlainTextEdit(consignes.charger(jeu))
-        self.texte.setPlaceholderText(consignes.EXEMPLES)
+        self.texte.setPlaceholderText(consignes.EXEMPLES_ACTIONS if self.actions else consignes.EXEMPLES)
         self.texte.textChanged.connect(self.verifier)
         v.addWidget(self.texte, 1)
         self.compris = texte("", "doux", True)
@@ -635,8 +639,9 @@ class DialogueConsignes(QDialog):
         self.verifier()
 
     def verifier(self):
-        lues = consignes.lire(self.texte.toPlainText(), self.zones)
-        self.compris.setText("\n".join(f"✓ {r}" if isinstance(r, consignes.Regle) else f"✗ « {l[:50]} » : {r}" for l, r in lues)
+        lues = consignes.lire(self.texte.toPlainText(), self.zones, self.actions)
+        self.compris.setText("\n".join([f"✓ {r}" if isinstance(r, consignes.Regle) else f"✗ « {l[:50]} » : {r}" for l, r in lues]
+                                       + [f"⚠ {x}" for x in consignes.contradictions(lues)])
                              or "Rien d'écrit pour l'instant. En gris, des exemples.")
 
     def accept(self):

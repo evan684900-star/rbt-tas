@@ -45,10 +45,22 @@ def jauge_vie(jeu, taille):
     return Jauge(*lire(*taille)) if lire else None
 
 
+def vie_pleine(jeu):
+    """Valeur lue quand la barre de vie du jeu est pleine, 0 si on ne la connaît pas."""
+    f = trouver(jeu)
+    return float(getattr(_module(f), "VIE_PLEINE", 0.0)) if f else 0.0
+
+
 def manette(jeu):
     """{bouton: touche} : les commandes d'origine du jeu, si on les connaît."""
     f = trouver(jeu)
     return dict(getattr(_module(f), "MANETTE", {})) if f else {}
+
+
+def actions(jeu):
+    """{action: touche, ou (touche, secondes à tenir)} : le nom des actions du jeu, si on les connaît."""
+    f = trouver(jeu)
+    return dict(getattr(_module(f), "ACTIONS", {})) if f else {}
 
 
 def connait_la_vie(jeu):

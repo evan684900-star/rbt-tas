@@ -164,7 +164,7 @@ class Moteur:
         def corrige(image, petite, reprise, lues):
             touches, certitude, vise = decider(image, petite, reprise, lues)
             if c.regles and not self.etat.main_humaine:
-                touches = c.appliquer(touches, lues, time.perf_counter())
+                touches = c.appliquer(touches, {z.nom: v for z, v in self.etat.infos}, time.perf_counter())
                 if c.arret:
                     self._stop.set()
             return touches, certitude, vise
@@ -271,9 +271,11 @@ class Moteur:
                 petite = capteur.reduire(image)
                 if lecteur is None:
                     lecteur = infos.Lecteur(infos.a_surveiller(jeu, image.size))
+                    echelle = infos.Echelle(jeu, lecteur.zones)
                     zone_vie = next((z for z in lecteur.zones if z.role == "vie"), None)
                 lues = lecteur.lire(image)
-                e.infos = [(z, lues[z.nom]) for z in lecteur.zones]
+                vraies = echelle.appliquer(lues)
+                e.infos = [(z, vraies[z.nom]) for z in lecteur.zones]
                 maintenant = time.perf_counter()
                 if decider:
                     voulues, certitude, vise = decider(image, petite, reprise, lues)
