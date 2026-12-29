@@ -595,5 +595,5 @@ class Reflexion:
             touches = touches - set(MARCHE) | {self.sortie[1]}
             if self.elan and t % 0.8 < 0.4 and not any(r.touche == self.elan and r.stricte for r in self.raisons):
                 touches.add(self.elan)
-            self.pense = self.pense or "Plus rien ne bouge ici, je vais voir ailleurs."
+            self.pense = self.pense or "Je tourne en rond ici, je vais voir ailleurs."
         return touches
