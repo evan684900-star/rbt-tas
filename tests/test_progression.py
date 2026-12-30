@@ -170,3 +170,45 @@ def test_page_progression(monkeypatch):
     p._montrer(0)
     assert p.pile.currentIndex() == 1 and p.b_suppr.isEnabled()
     f.close()
+
+
+def test_revoir_une_partie_et_marquer_un_rate(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from robot import interface
+    QApplication.instance() or QApplication(sys.argv)
+    vie = np.full(900, 0.9, np.float32)
+    vie[400:] = 0.5
+    partie(n=900, vie=vie)
+    s = sessions.lister("Jeu")[0]
+    assert len(s["coups"]) == 1
+    d = interface.DialogueRevoir(None, s)
+    d.coup_suivant()
+    assert 370 <= d.i <= 385
+    d.aller(100)
+    d.marquer()
+    d.aller(160)
+    d.marquer()
+    assert d.rates.sum() == 61 and not d.avant.any()
+    d.aller(120)
+    assert d.b_effacer.isEnabled()
+    d.lire()
+    assert d.minuteur.isActive()
+    d.accept()
+    assert not d.minuteur.isActive()
+    apres = sessions.lister("Jeu")[0]
+    assert apres["images_ratees"] == 61 and apres["images_humaines"] == s["images_humaines"] - 61
+    ex = cerveau.charger_exemples("Jeu")
+    assert not ex.poids[100:161].any() and ex.poids[200:300].any()      # le robot ne copiera pas ce passage
+    # Et on peut changer d'avis.
+    d = interface.DialogueRevoir(None, apres)
+    d.aller(130)
+    d.effacer()
+    d.accept()
+    assert sessions.lister("Jeu")[0]["images_humaines"] == s["images_humaines"]
+    assert len(list(sessions.dossier_jeu("Jeu").rglob("*tmp*"))) == 0
+
+
+def test_records():
+    score = {"nom": "Score", "role": "score", "debut": 0, "fin": 70, "chrono": [0, 90, 70]}
+    r = progression.records([resume(coups=2, infos=[score]), resume("robot", duree=60, coups=0)])
+    assert r == ["Plus longue série sans coup : 11 min 39 pour toi, 1 min 00 pour le robot.", "Meilleur « Score » : 90 pour toi."]

@@ -49,6 +49,23 @@ def courbes(liste):
     return r
 
 
+def records(liste):
+    """Les meilleures performances de chacun, en phrases."""
+    r = []
+    mesures = {"Plus longue série sans coup": (analyses.sans_coup, format_duree)}
+    for nom in dict.fromkeys(i["nom"] for s in liste for i in s["infos"] if i["role"] == "score"):
+        mesures[f"Meilleur « {nom} »"] = (lambda s, n=nom: max((max(i["chrono"]) for i in s["infos"] if i["nom"] == n), default=None), nombre)
+    for titre, (mesure, ecrire) in mesures.items():
+        dits = []
+        for auteur, qui in (("humain", "toi"), ("robot", "le robot")):
+            v = [x for x in map(mesure, _parties(liste, auteur)) if x is not None]
+            if v:
+                dits.append(f"{ecrire(max(v))} pour {qui}")
+        if dits:
+            r.append(f"{titre} : {', '.join(dits)}.")
+    return r
+
+
 def verdict(note, appuis):
     if note is None:
         return "Pas encore vérifiée"

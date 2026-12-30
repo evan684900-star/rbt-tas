@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, progression, recettes, raisons, sessions, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
-from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution
+from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
 from .moteur import IPS, Capteur, Moteur
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS, etiquette
@@ -1276,6 +1276,101 @@ class GalerieCoups(QWidget):
             self.grille.addWidget(case, k // self.COLONNES, k % self.COLONNES)
 
 
+class DialogueRevoir(QDialog):
+    """Revoit une partie comme le robot l'a vue, et permet d'y marquer des ratés après coup."""
+
+    def __init__(self, parent, session):
+        super().__init__(parent)
+        self.setWindowTitle("Revoir la partie")
+        self.session, d = session, sessions.charger_donnees(session["dossier"])
+        self.images, self.noms = d["images"], d["noms"].tolist()
+        self.tenues, self.humain, self.rates, self.avant = d["touches"] > 0, d["humain"], d["rates"].copy(), d["rates"].copy()
+        self.ips, self.i, self.debut_rate = session["ips"], 0, None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("C'est ce que voit le robot : une petite image grise. Triangle rouge : un coup reçu. Zone jaune : un raté, "
+                          "qu'il ne copiera pas.", "doux", True))
+        self.vue = QLabel()
+        self.vue.setFixedSize(504, 504)
+        v.addWidget(self.vue, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.dit = texte("", "etat")
+        v.addWidget(self.dit)
+        self.frise = Frise(self.aller)
+        v.addWidget(self.frise)
+        ligne = QHBoxLayout()
+        self.b_lire = bouton("Lire", self.lire, "principal")
+        self.b_coup = bouton("Coup suivant", self.coup_suivant)
+        self.b_rate = bouton("Début du raté", self.marquer)
+        self.b_effacer = bouton("Effacer ce raté", self.effacer)
+        for b in (self.b_lire, self.b_coup, self.b_rate, self.b_effacer):
+            ligne.addWidget(b)
+        ligne.addStretch()
+        ligne.addWidget(bouton("Fermer", self.accept))
+        v.addLayout(ligne)
+        self.coups = [c["image"] for c in session["coups"] or []]
+        self.b_coup.setVisible(bool(self.coups))
+        self.minuteur = QTimer(self)
+        self.minuteur.timeout.connect(self._avancer)
+        self.aller(0)
+
+    def aller(self, i):
+        self.i = i
+        self.vue.setPixmap(QPixmap.fromImage(QImage(self.images[i].tobytes(), 84, 84, 84, QImage.Format.Format_Grayscale8)).scaled(
+            504, 504, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        tenues = " + ".join(etiquette(n) for n, t in zip(self.noms, self.tenues[i]) if t) or "rien"
+        self.dit.setText(f"{format_duree(i / self.ips)}, {'toi' if self.humain[i] else 'le robot'} : {tenues}")
+        rates = self.rates.copy()
+        if self.debut_rate is not None:
+            a, b = sorted((self.debut_rate, i))
+            rates[a:b + 1] = True
+        self.frise.montrer(len(self.images), i, self.coups, rates)
+        self.b_effacer.setEnabled(bool(self.rates[i]) and self.debut_rate is None)
+        # Seules les parties où le joueur tenait les touches servent d'exemple.
+        self.b_rate.setEnabled(bool(self.humain.any()))
+
+    def lire(self):
+        if self.minuteur.isActive():
+            self.minuteur.stop()
+        else:
+            if self.i >= len(self.images) - 1:
+                self.aller(0)
+            self.minuteur.start(round(1000 / self.ips))
+        self.b_lire.setText("Pause" if self.minuteur.isActive() else "Lire")
+
+    def _avancer(self):
+        if self.i >= len(self.images) - 1:
+            self.lire()
+        else:
+            self.aller(self.i + 1)
+
+    def coup_suivant(self):
+        """Se place une seconde et demie avant le prochain coup, pour voir comment il arrive."""
+        recul = round(1.5 * self.ips)
+        self.aller(max(0, next((c for c in self.coups if c - recul > self.i), self.coups[0]) - recul))
+
+    def marquer(self):
+        if self.debut_rate is None:
+            self.debut_rate = self.i
+        else:
+            a, b = sorted((self.debut_rate, self.i))
+            self.rates[a:b + 1] = True
+            self.debut_rate = None
+        self.b_rate.setText("Début du raté" if self.debut_rate is None else "Fin du raté")
+        self.aller(self.i)
+
+    def effacer(self):
+        a, b = next((a, b) for a, b in Frise.plages(self.rates) if a <= self.i < b)
+        self.rates[a:b] = False
+        self.aller(self.i)
+
+    def done(self, code):
+        self.minuteur.stop()
+        if (self.rates != self.avant).any():
+            sessions.marquer_rates(self.session["dossier"], self.rates)
+        super().done(code)
+
+
 class VueProgression(QWidget):
     """Tout le jeu d'un coup d'œil : quoi montrer au robot, sa progression, ce qu'il sait faire de chaque touche."""
 
@@ -1307,6 +1402,11 @@ class VueProgression(QWidget):
         self.g_courbes.setColumnStretch(1, 1)
         self.c_courbes.corps.addLayout(self.g_courbes)
         v.addWidget(self.c_courbes)
+
+        self.c_records = Carte("Records")
+        self.records = texte("", "", True)
+        self.c_records.corps.addWidget(self.records)
+        v.addWidget(self.c_records)
 
         self.c_touches = Carte("Ce qu'il sait faire de chaque touche", "Vérifié sur des passages de tes parties qu'il n'a pas étudiés")
         self.touches = self._table(["Touche", "Reproduite comme toi", "Appuis montrés", "Bilan"])
@@ -1366,6 +1466,9 @@ class VueProgression(QWidget):
             g.montrer(series, "par minute")
             c.addWidget(g)
             self.g_courbes.addWidget(case, k // 2, k % 2)
+        records = progression.records(liste)
+        self.c_records.setVisible(bool(records))
+        self.records.setText("\n".join(records))
         self.c_touches.setVisible(bool(notes))
         self._remplir(self.touches, [
             [etiquette(n), "–" if note is None else f"{note * 100:.0f} %", str(appuis), progression.verdict(note, appuis)]
@@ -1400,6 +1503,8 @@ class PageAnalyses(QWidget):
         self.liste.currentRowChanged.connect(self._montrer)
         self.liste.itemClicked.connect(lambda i: self._montrer(self.liste.row(i)))
         gauche.addWidget(self.liste, 1)
+        self.b_revoir = bouton("Revoir cette partie", self.revoir)
+        gauche.addWidget(self.b_revoir)
         self.b_suppr = bouton("Supprimer cette session", self.supprimer)
         gauche.addWidget(self.b_suppr)
         col = QWidget()
@@ -1524,6 +1629,7 @@ class PageAnalyses(QWidget):
             self.liste.addItem(i)
         self.liste.blockSignals(False)
         self.b_suppr.setEnabled(bool(self.toutes))
+        self.b_revoir.setEnabled(bool(self.toutes))
         self.b_progression.setEnabled(bool(self.toutes))
         self.pile.setCurrentIndex(1 if self.toutes else 0)
         if self.toutes:
@@ -1534,6 +1640,7 @@ class PageAnalyses(QWidget):
         self.progression.montrer(self.jeux.currentText(), self.toutes)
         self.pile.setCurrentIndex(2)
         self.liste.clearSelection()
+        self.b_revoir.setEnabled(False)
         self.b_suppr.setEnabled(False)      # aucune session n'est affichée
 
     def _montrer(self, rang):
@@ -1541,6 +1648,7 @@ class PageAnalyses(QWidget):
             return
         self.pile.setCurrentIndex(1)
         self.b_suppr.setEnabled(True)
+        self.b_revoir.setEnabled(True)
         s = self.courante = self.toutes[rang]
         auteur = s["auteur"]
         autre = "robot" if auteur == "humain" else "humain"
@@ -1601,6 +1709,12 @@ class PageAnalyses(QWidget):
         montrer = self.table.isHidden()
         self.table.setVisible(montrer)
         self.b_table.setText("Masquer le tableau" if montrer else "Voir le tableau des touches")
+
+    def revoir(self):
+        rang = self.toutes.index(self.courante)
+        DialogueRevoir(self.window(), self.courante).exec()
+        self._charger_liste()
+        self.liste.setCurrentRow(rang)
 
     def supprimer(self):
         if self.courante and QMessageBox.question(

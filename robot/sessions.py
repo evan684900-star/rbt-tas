@@ -136,6 +136,24 @@ def charger_donnees(dossier):
     return d
 
 
+def marquer_rates(dossier, rates):
+    """Remplace les ratés d'une session (un booléen par image), comme si le joueur avait appuyé sur F2 à ces moments."""
+    f = Path(dossier) / "donnees.npz"
+    with np.load(f) as z:
+        d = {k: z[k] for k in z.files}
+    d["rates"] = np.asarray(rates, bool)
+    tmp = f.with_name("donnees.tmp.npz")
+    np.savez_compressed(tmp, **d)
+    tmp.replace(f)
+    bons = d["humain"] & ~d["rates"] & ~charger_donnees(dossier)["avant_coup"]
+    f = Path(dossier) / "analyse.json"
+    a = json.loads(f.read_text(encoding="utf8"))
+    a.update(images_ratees=int(d["rates"].sum()), images_humaines=int(bons.sum()))
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
+    tmp.replace(f)
+
+
 def supprimer(dossier):
     d = Path(dossier).resolve()
     if RACINE.resolve() not in d.parents or d.parent.name != "sessions":

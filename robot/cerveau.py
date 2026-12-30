@@ -408,28 +408,31 @@ def _varier(x, marge=3):
     return x * (1 + 0.2 * contraste) + 0.1 * lumiere, decalage
 
 
-def _reaction(net, ex, i, noms_infos, maxis, suite, appareil):
+def _reaction(net, ex, controle, noms_infos, maxis):
     """Le temps de réaction du joueur, en images : le retard auquel une image prédit le mieux ses changements de touches.
 
     On juge sur une image seule : l'historique trahit le geste déjà commencé et ferait croire qu'il réagit sans délai.
+    Renvoie (retard, perte moyenne à chaque retard).
     """
     k = ex.touches.shape[1]
-    pertes = []
-    for d in range(0, len(i), 256):
-        j = i[d:d + 256]
-        x = torch.from_numpy(ex.images[ex.piles[j][:, [-1] * PILE]]).to(appareil).float() / 255
-        t = torch.from_numpy(traits(ex.lues[j], maxis)).to(appareil) if noms_infos else None
-        y = torch.from_numpy(ex.touches[suite[j]]).to(appareil).float()     # (n, retards, touches)
-        pertes.append(nn.functional.binary_cross_entropy_with_logits(net(x, t).view(-1, RETARDS, k), y, reduction="none").sum(2).cpu().numpy())
-    pertes = np.concatenate(pertes)
-    change = (ex.touches[suite[i]] != ex.touches[np.maximum(suite[i] - 1, 0)]).any(axis=2)
-    if change.sum(axis=0).min() < 10:
-        return 0
-    # Autour des changements de touches : le reste du temps, tous les retards se valent.
-    pres = np.stack([np.convolve(c, np.ones(5), "same") > 0 for c in change.T], axis=1).any(axis=1)
-    m = pertes[pres].mean(axis=0)
-    meilleur = int(m.argmin())
-    return meilleur if m[meilleur] < 0.97 * m[0] else 0
+    # Tous les retards sont jugés sur les mêmes instants : ceux où il change de touches. Le reste du temps, ils se valent.
+    change = np.concatenate([[False], (ex.touches[1:] != ex.touches[:-1]).any(axis=1) & (ex.blocs[1:] == ex.blocs[:-1])]) & controle
+    j = np.flatnonzero(np.convolve(change, np.ones(3), "same") > 0)
+    j = j[(j >= RETARDS - 1) & controle[j]]
+    j = j[ex.blocs[j - (RETARDS - 1)] == ex.blocs[j]]
+    if change.sum() < 10 or len(j) < 20:
+        return 0, None
+    pertes = np.zeros(RETARDS)
+    for r in range(RETARDS):
+        for d in range(0, len(j), 256):
+            i = j[d:d + 256] - r
+            x = torch.from_numpy(ex.images[ex.piles[i][:, [-1] * PILE]]).to(APPAREIL).float() / 255
+            t = torch.from_numpy(traits(ex.lues[i], maxis)).to(APPAREIL) if noms_infos else None
+            y = torch.from_numpy(ex.touches[j[d:d + 256]]).to(APPAREIL).float()
+            pertes[r] += float(nn.functional.binary_cross_entropy_with_logits(net(x, t)[:, r * k: (r + 1) * k], y, reduction="sum"))
+    pertes /= len(j)
+    meilleur = int(pertes.argmin())
+    return (meilleur if pertes[meilleur] < 0.95 * pertes[0] else 0), pertes
 
 
 def _reprise(jeu):
@@ -573,10 +576,8 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         progres(min(part, 1))
 
     net.eval()
-    retard = 0
     with torch.inference_mode():
-        if len(i_ctl):
-            retard = _reaction(net, ex, i_ctl, noms_infos, maxis, suite, APPAREIL)
+        retard, cerveau.pertes_retard = _reaction(net, ex, controle, noms_infos, maxis)
     cible = suite[:, retard]
     etat = {c: v.detach().cpu() for c, v in net.state_dict().items()}
     cerveau.tetes = {c: etat[c].clone() for c in SORTIE}

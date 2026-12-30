@@ -129,6 +129,55 @@ class Chronologie(_Graphique):
             p.drawEllipse(q, 5, 5)
 
 
+class Frise(_Graphique):
+    """La partie en une bande : cliquer pour s'y rendre. En haut les coups reçus, dessous les ratés."""
+
+    def __init__(self, aller):
+        super().__init__()
+        self.aller, self.n, self.i = aller, 1, 0
+        self.coups, self.rates = [], []
+        self.setFixedHeight(46)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    @staticmethod
+    def plages(masque):
+        """[(début, fin)] des suites de True."""
+        r, debut = [], None
+        for i, v in enumerate([*masque, False]):
+            if v and debut is None:
+                debut = i
+            elif not v and debut is not None:
+                r.append((debut, i))
+                debut = None
+        return r
+
+    def montrer(self, n, i, coups, rates):
+        self.n, self.i, self.coups, self.rates = max(n, 1), i, coups, self.plages(rates)
+        self.update()
+
+    def deplacer(self, i):
+        self.i = i
+        self.update()
+
+    def _pointer(self, e):
+        if e.buttons() & Qt.MouseButton.LeftButton:
+            self.aller(min(max(int(e.position().x() / max(self.width(), 1) * self.n), 0), self.n - 1))
+
+    mousePressEvent = mouseMoveEvent = _pointer
+
+    def paintEvent(self, _):
+        p, l = self._peintre(), self.width() / self.n
+        p.fillRect(QRectF(0, 14, self.width(), 24), QColor("#262626"))
+        for a, b in self.rates:
+            p.fillRect(QRectF(a * l, 14, max(2.0, (b - a) * l), 24), QColor("#6b5a1e"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#dc3c3d"))
+        for i in self.coups:
+            x = (i + 0.5) * l
+            p.drawPolygon([QPointF(x - 5, 2), QPointF(x + 5, 2), QPointF(x, 12)])
+        p.fillRect(QRectF((self.i + 0.5) * l - 1, 12, 2, 28), ENCRE)
+
+
 class Evolution(_Graphique):
     """Une mesure, partie après partie : un point par partie, une couleur par joueur."""
     GAUCHE, BAS, HAUT, DROITE, MAXI = 44, 22, 32, 14, 30
