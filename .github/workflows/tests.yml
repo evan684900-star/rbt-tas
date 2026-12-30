@@ -17,7 +17,8 @@ jobs:
           - examen: Tests du code
             commande: python -m pytest -v -o faulthandler_timeout=100 tests
           - examen: Clavier en vrai
-            commande: python -u tests/bout_en_bout.py 60 30 essai
+            # 90 s de jeu, soit 56 balles : sur 19, un bon robot échouait par malchance 3 à 5 fois sur 100.
+            commande: python -u tests/bout_en_bout.py 60 90 essai
           - examen: Souris et garde en vrai
             commande: python -u tests/souris_en_vrai.py 75 30 essai
     steps:
