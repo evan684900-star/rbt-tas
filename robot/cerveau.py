@@ -12,7 +12,6 @@ from torch import nn
 from . import infos, progression, sessions
 from .raisons import MARCHE
 from .touches import CLICS, OPPOSEES
-from .vie import coups
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
 LOT, LR = 64, 1e-3
@@ -21,9 +20,6 @@ BLOC = 75           # le contrôle se fait sur des blocs de 5 s jamais montrés 
 UN_BLOC_SUR = 6
 MIN_IMAGES = 450    # environ 30 s de jeu
 MIN_APPUIS = 2
-MENE_A = 30             # images (2 s) avant une réussite : ce qui y a mené
-PARTIES_SEUL = 12       # dernières parties du robot où il cherche ses réussites
-POIDS_SEUL = 1.0        # une réussite du robot compte autant qu'une image du joueur
 POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
@@ -226,29 +222,8 @@ def essais_remplaces(images, touches, humain):
     return ecarte
 
 
-def reussites(jeu, d):
-    """Les moments où le robot, seul, a touché l'adversaire ou marqué sans prendre de coup : il peut s'en inspirer."""
-    bons = np.zeros(len(d["images"]), bool)
-    recus = np.flatnonzero(d["coups"]) if "coups" in d else np.zeros(0, int)
-    zones = {z.nom: z for z in infos.charger(jeu)}
-    for nom, v in d["infos"].items():
-        z = zones.get(nom)
-        if z is None or z.role not in ("ennemi", "score"):
-            continue
-        if z.role == "ennemi":
-            quand = [i for i, _ in coups(v, z.type == "nombre")]
-        else:
-            quand = np.flatnonzero(np.diff(np.nan_to_num(v, nan=-np.inf)) > 0) + 1
-            quand = [i for i in quand if np.isfinite(v[i - 1])]
-        for i in quand:
-            if not ((recus > i - MENE_A) & (recus < i + IPS // 2)).any():      # touché dans l'échange : pas un exemple
-                bons[max(0, i - MENE_A):i + 3] = True
-    return bons & ~d["humain"] & ~d["rates"]
-
-
 def charger_exemples(jeu):
     toutes = [s for s in sessions.lister(jeu) if s["images_humaines"]]
-    seul = [s for s in sessions.lister(jeu) if s["auteur"] == "robot" and not s["images_humaines"] and not s["expert"] and not s["garde"]][-PARTIES_SEUL:]
     # Une démonstration sans aucune touche (jouée avec une manette que je ne voyais pas) apprendrait à ne rien faire.
     utiles = [s for s in toutes if s["auteur"] != "humain" or any(t["appuis"] for t in s["touches"])]
     if not utiles:
@@ -256,11 +231,6 @@ def charger_exemples(jeu):
                                    "« Ma manette », puis montre-moi une nouvelle partie." if toutes else
                                    "Montre-moi d'abord comment on joue !")
     donnees = [sessions.charger_donnees(s["dossier"]) for s in utiles]
-    for s in seul:
-        d = sessions.charger_donnees(s["dossier"])
-        d["reussi"] = reussites(jeu, d)
-        if d["reussi"].any():
-            donnees.append(d)
 
     compte = {}
     for d in donnees:
@@ -310,8 +280,6 @@ def charger_exemples(jeu):
         # elles sont rares et montrent quoi faire là où le robot se trompe.
         utile = ~c & ~c[p].any(axis=1) & humain
         poids.append(utile * (1.0 if complete else POIDS_CORRECTION))
-        if "reussi" in d:
-            poids[-1] = poids[-1] + POIDS_SEUL * (~c & ~c[p].any(axis=1) & d["reussi"])
         base += n
     return SimpleNamespace(
         noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),

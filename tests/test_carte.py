@@ -13,6 +13,7 @@ from test_moteur import attendre, jeu  # noqa: F401
 @pytest.fixture(autouse=True)
 def dossier(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions, "RACINE", tmp_path)
+    monkeypatch.setattr(carte, "VOYAGE", 1)      # deux ou trois pièces suffisent ici
 
 
 def salle(k, x=42):
@@ -133,6 +134,25 @@ def test_le_guide_attend_essaie_puis_change():
     for k in range(10):
         g.appliquer(set(), salle(1), 204 + k / 15)
     assert g.ici == numero(c, 1) and g.passages == 1
+
+
+def test_des_objets_sur_un_fond_uni_ne_sont_pas_des_endroits():
+    images = np.zeros((600, 84, 84), np.uint8)
+    for i in range(600):
+        x, y = 8 + (i // 40 * 23) % 66, i * 2 % 76
+        images[i, y:y + 6, x:x + 6] = 255       # une balle qui tombe
+        images[i, 76:80, i % 70:i % 70 + 14] = 200
+    c = Carte()
+    c.ajouter(images, np.ones((600, len(NOMS)), np.uint8), NOMS, np.ones(600, int), np.ones(600, bool))
+    assert not len(c.vues) and not Guide(c).actif
+
+
+def test_une_arene_n_est_pas_un_voyage(monkeypatch):
+    monkeypatch.setattr(carte, "VOYAGE", 4)
+    arene = ajouter(Carte(), *[(k % 3, "DQ"[k % 2]) for k in range(12)])
+    assert not Guide(arene).actif
+    trajet = ajouter(Carte(), (0, "D"), (1, "Q"), (0, "D"), (1, "D"), (2, "Z"), (3, "D"), (4, ""))
+    assert trajet.voyage() == 4 and Guide(trajet).actif
 
 
 def test_sans_carte_il_ne_touche_a_rien():

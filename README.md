@@ -128,7 +128,8 @@ Le robot retient les endroits que tu traverses et par où tu en sors. Quand il t
 reprend ton chemin : il suit ta **dernière** sortie de chaque endroit, donc sans refaire tes détours. Si ça ne passe pas, il
 essaie autrement, puis fouille l'endroit. Arrivé au bout de ce que tu lui as montré, il explore tout seul.
 
-Pour lui donner un but, montre-lui donc une partie qui **va quelque part**. Dans un jeu à un seul écran, la carte ne sert pas.
+Pour lui donner un but, montre-lui donc une partie qui **va quelque part**. Il faut au moins cinq endroits à la suite :
+dans une arène ou un jeu à un seul écran, la carte ne sert pas.
 
 ### Ses questions après une partie
 
@@ -142,9 +143,9 @@ Tu retrouves tout avec le bouton **Mes réponses**, où tu peux aussi lui en fai
 
 ### Les jeux de combat et les duels
 
-Avec **Montrer des infos à l'écran**, entoure ta vie, puis celle de ton adversaire (« Vie de l'adversaire »). Le robot repère
-alors les échanges qu'il gagne sans se faire toucher, et les ajoute à ses leçons au prochain entraînement. Un score marche aussi.
-Fais-le jouer quelques parties, clique sur **Entraîne-toi**, et recommence.
+Avec **Montrer des infos à l'écran**, entoure ta vie : il oublie alors les gestes qui t'ont coûté un coup. Tu peux aussi entourer
+la vie de l'adversaire, il en tient compte pour décider. Montre-lui surtout **la bonne parade à chaque attaque**, plusieurs fois :
+il apprend à reconnaître l'attaque qui se prépare. Un coup trop rapide pour être vu venir, il le prendra.
 
 C'est fait pour l'entraînement, les adversaires contrôlés par le jeu et les parties entre amis d'accord. En ligne contre de
 vrais joueurs, c'est de la triche et ton compte risque d'être banni.

@@ -14,6 +14,9 @@ from .touches import CLICS, FLECHES, NOMS, OPPOSEES
 
 MARCHE = FLECHES | set("ZQSDAW")
 PIECE = 0.75            # ressemblance au-delà de laquelle on est au même endroit
+AILLEURS = 0.6          # il faut ressembler moins que ça à tous les endroits connus pour en être un nouveau
+DECOR = 0.2             # part de l'écran occupée par du décor : quelques objets sur un fond uni ne sont pas un endroit
+VOYAGE = 4              # sorties à la suite, sans revenir : en dessous c'est une arène, pas un trajet
 PAS = 3                 # une image étudiée sur 3
 MAXI = 500              # endroits retenus
 AVANT = 22              # images avant une sortie où l'on regarde ce que le joueur pressait
@@ -119,7 +122,8 @@ class Carte:
         """Numéro de l'endroit, ou None. `ici` : l'endroit d'avant, qui garde la priorité quand on hésite."""
         cases = _cases(image[None])[0]
         centre = _centre(cases)
-        if not centre.any():
+        milieu = cases[GLISSE:-GLISSE, GLISSE:-GLISSE]
+        if not centre.any() or (np.abs(milieu - np.median(milieu)) > 6).mean() < DECOR:
             return None
         if len(self.vues):
             notes = (_decales(cases) @ self.vues.T).max(axis=0)
@@ -128,6 +132,8 @@ class Carte:
             k = int(notes.argmax())
             if notes[k] >= PIECE:
                 return k
+            if notes[k] >= AILLEURS:
+                return None
         if ajouter and len(self.vues) < MAXI:
             self.vues = np.concatenate([self.vues, centre[None]])
             return len(self.vues) - 1
@@ -199,6 +205,16 @@ class Carte:
         s = [(v["humain"], b) for b, v in self.sorties.get(ici, {}).items() if v["humain"] and (ici, b) not in ecartees]
         return max(s)[1] if s else None
 
+    def voyage(self):
+        """Longueur du plus long trajet du joueur sans repasser au même endroit."""
+        mieux = 0
+        for a in self.sorties:
+            vus = {a}
+            while (a := self._directe(a, ())) is not None and a not in vus:
+                vus.add(a)
+            mieux = max(mieux, len(vus) - 1)
+        return mieux
+
     def _au_bout(self, ici):
         """Vrai si le chemin du joueur finit par repasser ici : il est au bout, le suivre ferait des tours."""
         a, vus = self._directe(ici, ()), set()
@@ -234,7 +250,7 @@ class Guide:
 
     def __init__(self, carte):
         self.carte = carte
-        self.actif = any(v["humain"] for s in carte.sorties.values() for v in s.values())
+        self.actif = carte.voyage() >= VOYAGE
         self.reprendre()
         self.ecartees = {}      # (endroit, suivant) -> (tentatives ratées, moment de la dernière)
         marche = [n for s in carte.sorties.values() for v in s.values() for n in v["gestes"]]

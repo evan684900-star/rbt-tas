@@ -193,7 +193,7 @@ def lecture(zone, valeur):
 
 class DialogueInfos(QDialog):
     """On entoure une info à l'écran, puis on lui dit ce que c'est."""
-    PROPOSITIONS = (("Ma vie", "vie"), ("Vie de l'adversaire", "ennemi"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
+    PROPOSITIONS = (("Ma vie", "vie"), ("Vie de l'adversaire", "info"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
 
     def __init__(self, parent, image, zones):
         super().__init__(parent)
@@ -709,7 +709,7 @@ class DialogueRaisons(QDialog):
                           "pour ne pas presser une touche pour rien et ne pas oublier un geste utile. Si je me trompe, dis-le-moi.",
                           "doux", True))
         plan = carte.Carte.charger(jeu)
-        if plan.sorties:
+        if plan.voyage() >= carte.VOYAGE:
             v.addWidget(texte(f"Ma carte : {len(plan.vues)} endroits, et je sais par où tu es sorti de {len(plan.films)} d'entre eux. "
                               "Quand je traîne quelque part, je reprends ton chemin.", "doux", True))
         self.cases = []
