@@ -22,6 +22,7 @@ MIN_APPUIS = 2
 POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
+PREUVE = 3.0        # écart exigé, en marges d'erreur, pour croire qu'il a un temps de réaction
 SAUVEGARDE = 60     # secondes entre deux sauvegardes d'un entraînement en cours
 COEURS = torch.get_num_threads()
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
@@ -412,7 +413,7 @@ def _reaction(net, ex, controle, noms_infos, maxis):
     """Le temps de réaction du joueur, en images : le retard auquel une image prédit le mieux ses changements de touches.
 
     On juge sur une image seule : l'historique trahit le geste déjà commencé et ferait croire qu'il réagit sans délai.
-    Renvoie (retard, perte moyenne à chaque retard).
+    Renvoie (retard, perte de chaque changement à chaque retard).
     """
     k = ex.touches.shape[1]
     # Tous les retards sont jugés sur les mêmes instants : ceux où il change de touches. Le reste du temps, ils se valent.
@@ -422,17 +423,36 @@ def _reaction(net, ex, controle, noms_infos, maxis):
     j = j[ex.blocs[j - (RETARDS - 1)] == ex.blocs[j]]
     if change.sum() < 10 or len(j) < 20:
         return 0, None
-    pertes = np.zeros(RETARDS)
+    pertes = np.zeros((len(j), RETARDS))
     for r in range(RETARDS):
         for d in range(0, len(j), 256):
             i = j[d:d + 256] - r
             x = torch.from_numpy(ex.images[ex.piles[i][:, [-1] * PILE]]).to(APPAREIL).float() / 255
             t = torch.from_numpy(traits(ex.lues[i], maxis)).to(APPAREIL) if noms_infos else None
             y = torch.from_numpy(ex.touches[j[d:d + 256]]).to(APPAREIL).float()
-            pertes[r] += float(nn.functional.binary_cross_entropy_with_logits(net(x, t)[:, r * k: (r + 1) * k], y, reduction="sum"))
-    pertes /= len(j)
-    meilleur = int(pertes.argmin())
-    return (meilleur if pertes[meilleur] < 0.95 * pertes[0] else 0), pertes
+            sortie = net(x, t)[:, r * k: (r + 1) * k]
+            pertes[d:d + 256, r] = nn.functional.binary_cross_entropy_with_logits(sortie, y, reduction="none").sum(1).cpu().numpy()
+    # Une note par changement : ses images voisines ne sont pas des preuves séparées.
+    groupe = np.cumsum(np.diff(j, prepend=j[0]) > 1)
+    pertes = np.stack([np.bincount(groupe, p) for p in pertes.T], axis=1) / np.bincount(groupe)[:, None]
+    return _choisir_retard(pertes), pertes
+
+
+def _choisir_retard(pertes):
+    """Le plus petit retard qui n'est pas nettement battu par un autre.
+
+    Croire le joueur plus lent qu'il n'est fait agir le robot bien trop tôt, et il joue n'importe comment. L'inverse
+    est sans gravité : il faut donc une preuve pour compenser, pas une petite avance due au hasard.
+    """
+    n = len(pertes)
+    if n < 10:
+        return 0
+    meilleur = int(pertes.mean(axis=0).argmin())
+    for r in range(meilleur):
+        ecart = pertes[:, r] - pertes[:, meilleur]
+        if ecart.mean() <= PREUVE * ecart.std(ddof=1) / math.sqrt(n):
+            return r
+    return meilleur
 
 
 def _reprise(jeu):

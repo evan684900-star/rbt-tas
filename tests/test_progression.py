@@ -212,3 +212,16 @@ def test_records():
     score = {"nom": "Score", "role": "score", "debut": 0, "fin": 70, "chrono": [0, 90, 70]}
     r = progression.records([resume(coups=2, infos=[score]), resume("robot", duree=60, coups=0)])
     assert r == ["Plus longue série sans coup : 11 min 39 pour toi, 1 min 00 pour le robot.", "Meilleur « Score » : 90 pour toi."]
+
+
+def test_il_faut_une_preuve_pour_croire_a_un_temps_de_reaction():
+    h = np.random.default_rng(0)
+    trompes = 0
+    for _ in range(300):        # un joueur sans délai, peu d'exemples, beaucoup de bruit
+        p = h.gamma(1.0, 1.0, (12, cerveau.RETARDS))
+        trompes += cerveau._choisir_retard(p) > 0
+    assert trompes <= 15
+    net = h.gamma(1.0, 0.3, (30, cerveau.RETARDS)) + [2.2, 1.8, 0, 0.9, 1.5]
+    assert cerveau._choisir_retard(net) == 2 and cerveau._choisir_retard(net[:8]) == 0
+    # Deux retards qui se valent : le plus petit, moins risqué.
+    assert cerveau._choisir_retard(h.gamma(1.0, 0.3, (30, cerveau.RETARDS)) + [2.2, 1.8, 0, 0, 1.5]) == 2
