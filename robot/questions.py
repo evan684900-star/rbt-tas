@@ -145,7 +145,7 @@ def _sur_les_endroits(jeu, carnet, liste):
     connus = [(q, v) for q in liste if q.endroit and (v := _vignette(jeu, q)) is not None]
     n_neuves = 0
     for n in _regrouper(carnet.notes):
-        if not _poids(n) or n_neuves >= MAXI_ENDROITS:
+        if not _poids(n) or n_neuves >= MAXI_ENDROITS or sum(q.etat == OUVERTE for q in liste) >= MAXI:
             break
         q = next((q for q, v in connus if glisse(v, n["petite"]) >= VOISIN), None)
         if q is not None:

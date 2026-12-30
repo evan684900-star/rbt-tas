@@ -136,6 +136,8 @@ class Moteur:
 
         c = entrainer(jeu, progres, self._stop.is_set)
         trouvees = [] if c is None else raisons.comprendre(jeu, self._stop.is_set)
+        if c is not None:
+            carte.Carte.du_jeu(jeu, self._stop.is_set)      # prête d'avance : il jouera sans attendre
         if c is None:
             part = en_pause(jeu)
             e.message = (f"Entraînement en pause à {part * 100:.0f} %. Clique sur « Entraîne-toi » pour le reprendre là."

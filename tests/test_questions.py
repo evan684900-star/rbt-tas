@@ -50,7 +50,7 @@ def test_jamais_un_interrogatoire():
     assert questions.preparer("Jeu", note(*[(k, "inconnu", 5.0 + k) for k in range(20)])) == questions.MAXI_ENDROITS
     for _ in range(3):
         questions.preparer("Jeu", note(*[(k, "inconnu", 5.0 + k) for k in range(20)]))
-    assert len(questions.ouvertes("Jeu")) <= 20 and len({q.id for q in questions.charger("Jeu")}) == len(questions.charger("Jeu"))
+    assert len(questions.ouvertes("Jeu")) == questions.MAXI and len({q.id for q in questions.charger("Jeu")}) == len(questions.charger("Jeu"))
 
 
 def joue(images, touches=(), depart=0.0):
