@@ -332,7 +332,7 @@ class DialogueInfos(QDialog):
 
 class DialogueGarde(QDialog):
     """On montre au garde les monstres à abattre, la zone à surveiller et la touche de l'arme."""
-    MONSTRE, ZONE, SIGNE = range(3)
+    MONSTRE, AMI, ZONE, SIGNE = range(4)
 
     def __init__(self, parent, image, reglage, photographier=None):
         super().__init__(parent)
@@ -349,8 +349,8 @@ class DialogueGarde(QDialog):
         self.choix = ChoixZone(image, QSize(int(place.width() * 0.75), int(place.height() * 0.5)), lambda: None)
         v.addWidget(self.choix)
         self.quoi, self.nom, self.arme = QComboBox(), QComboBox(), QComboBox()
-        self.quoi.addItems(["Un monstre à abattre", "La zone à surveiller", "Le signe « tir bloqué »"])
-        self.quoi.currentIndexChanged.connect(lambda k: self.nom.setEnabled(k == self.MONSTRE))
+        self.quoi.addItems(["Un monstre à abattre", "Un ami à ne jamais toucher", "La zone à surveiller", "Le signe « tir bloqué »"])
+        self.quoi.currentIndexChanged.connect(lambda k: self.nom.setEnabled(k in (self.MONSTRE, self.AMI)))
         self.nom.setEditable(True)
         self.nom.lineEdit().setPlaceholderText("Son nom")
         self.nom.addItems(sorted({e.nom for e in self.exemples if not e.bloque}))
@@ -420,17 +420,17 @@ class DialogueGarde(QDialog):
             self.zone = self.choix.fractions()
             message = "Zone enregistrée : je ne surveillerai qu'elle."
         else:
-            if quoi == self.MONSTRE and not nom:
+            if quoi != self.SIGNE and not nom:
                 return self._dire("Donne-lui un nom.", True)
             if len(self.exemples) >= garde.MAXI:
                 return self._dire(f"{garde.MAXI} images maximum : retires-en une d'abord.", True)
-            bloque = quoi == self.SIGNE
+            bloque, ami = quoi == self.SIGNE, quoi == self.AMI
             try:
                 self.exemples.append(garde.nouvel_exemple(self.image, self.choix.fractions(),
-                                                          "Tir bloqué" if bloque else nom, bloque))
+                                                          "Tir bloqué" if bloque else nom, bloque, ami))
             except ValueError as x:
                 return self._dire(str(x), True)
-            message = "Si je vois ce signe, je ne tire pas." if bloque else f"« {nom} » ajouté."
+            message = "Si je vois ce signe, je ne tire pas." if bloque else f"Je ne tirerai pas si « {nom} » est dans ma ligne de mire." if ami else f"« {nom} » ajouté."
         self.choix.effacer()
         self._dire(message)
         self._lister()
@@ -454,7 +454,7 @@ class DialogueGarde(QDialog):
             vue.setPixmap(en_pixmap(e.image).scaled(QSize(90, 48), Qt.AspectRatioMode.KeepAspectRatio,
                                                     Qt.TransformationMode.SmoothTransformation))
             h.addWidget(vue)
-            h.addWidget(texte(e.nom, "doux"))
+            h.addWidget(texte(f"{e.nom} (ami)" if e.ami else e.nom, "doux"))
             b = bouton("Retirer", lambda e=e: self.retirer(e))
             b.setAutoDefault(False)
             h.addWidget(b)
@@ -464,7 +464,7 @@ class DialogueGarde(QDialog):
         entier = self.zone == (0.0, 0.0, 1.0, 1.0)
         self.choix.connues = [] if entier else [("Zone surveillée", self.zone)]
         self.choix.update()
-        self.ok.setEnabled(any(not e.bloque for e in self.exemples))
+        self.ok.setEnabled(any(not e.bloque and not e.ami for e in self.exemples))
 
 
 class DialogueStockage(QDialog):

@@ -49,10 +49,10 @@ class Stand:
         time.sleep(0.5)
 
 
-def ratons(image):
-    """Position (x, y) en pixels d'un raton bien visible, d'après sa couleur."""
+def ratons(image, couleur=(0x8B, 0x8B, 0x93)):
+    """Position (x, y) en pixels d'une bête bien visible, d'après sa couleur : un raton par défaut."""
     a = np.asarray(image).astype(int)
-    y, x = np.nonzero(np.abs(a - (0x8B, 0x8B, 0x93)).max(axis=-1) < 6)
+    y, x = np.nonzero(np.abs(a - couleur).max(axis=-1) < 6)
     x, y = x[x > 0], y[x > 0]
     if len(x) < 200:
         return None
@@ -117,22 +117,27 @@ finally:
 
 jeu = Stand()  # ici, l'arme doit d'abord être sortie avec la touche 2
 try:
-    fin, exemple = time.time() + 60, None
-    while exemple is None:
-        assert time.time() < fin, "pas de raton à montrer"
-        vue = capteur.capturer(s.zone(jeu.fen))
-        p = ratons(vue)
-        if p and 100 < p[0] < 540:
-            z = (p[0] - 26, p[1] - 17, p[0] + 28, p[1] + 15)
-            try:
-                exemple = garde.nouvel_exemple(vue, (z[0] / vue.width, z[1] / vue.height, z[2] / vue.width, z[3] / vue.height), "Raton")
-            except ValueError as x:  # deux ratons sur la photo : refus voulu, on en reprend une comme le ferait le joueur
-                print("photo refusée :", x, flush=True)
-                time.sleep(0.5)
-                continue
-            vue.save(sessions.RACINE / "stand.png")
-        time.sleep(0.05)
-    garde.sauver("Stand", garde.Reglage((0.05, 0, 0.95, 1), "2", [exemple]))
+    exemples = []
+    # Comme le ferait le joueur : un raton à abattre, et une poule à ne jamais toucher.
+    for nom, couleur, (g, t, d, b) in (("Raton", (0x8B, 0x8B, 0x93), (26, 17, 28, 15)), ("Poule", (0xF4, 0xEF, 0xE2), (22, 20, 24, 18))):
+        fin, exemple = time.time() + 60, None
+        while exemple is None:
+            assert time.time() < fin, f"pas de {nom.lower()} à montrer"
+            vue = capteur.capturer(s.zone(jeu.fen))
+            p = ratons(vue, couleur)
+            if p and 100 < p[0] < 540:
+                z = (p[0] - g, p[1] - t, p[0] + d, p[1] + b)
+                try:
+                    exemple = garde.nouvel_exemple(vue, (z[0] / vue.width, z[1] / vue.height, z[2] / vue.width, z[3] / vue.height),
+                                                   nom, ami=nom == "Poule")
+                except ValueError as x:  # deux bêtes pareilles sur la photo : refus voulu, on en reprend une comme le ferait le joueur
+                    print("photo refusée :", x, flush=True)
+                    time.sleep(0.5)
+                    continue
+                vue.save(sessions.RACINE / f"stand_{nom}.png")
+            time.sleep(0.05)
+        exemples.append(exemple)
+    garde.sauver("Stand", garde.Reglage((0.05, 0, 0.95, 1), "2", exemples))
     avant = jeu.score()
     m.garder(jeu.fen, "Stand")
     time.sleep(JEU)

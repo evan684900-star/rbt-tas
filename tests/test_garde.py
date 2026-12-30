@@ -71,3 +71,50 @@ def test_cible_intouchable_abandonnee():
 def test_exemples_refuses():
     with pytest.raises(ValueError):
         garde.nouvel_exemple(Image.new("RGB", (800, 600)), (0.1, 0.1, 0.3, 0.3), "Vide")
+
+
+def poule(im, x, y):
+    d = ImageDraw.Draw(im)
+    d.ellipse((x - 15, y - 8, x + 13, y + 10), fill=(244, 239, 226))
+    d.ellipse((x + 7, y - 17, x + 19, y - 3), fill=(244, 239, 226))
+    d.rectangle((x + 10, y - 21, x + 17, y - 16), fill=(211, 50, 43))
+    return im
+
+
+def test_un_ami_dans_la_ligne_de_mire_n_est_jamais_touche(tmp_path, monkeypatch):
+    from robot import sessions
+    monkeypatch.setattr(sessions, "RACINE", tmp_path)
+    r = reglage()
+    r.exemples.append(garde.nouvel_exemple(poule(scene(), 500, 200), (483 / 800, 178 / 600, 521 / 800, 212 / 600), "Poule", ami=True))
+    garde.sauver("Jeu", r)
+    r = garde.charger("Jeu")
+    assert [e.ami for e in r.exemples] == [False, True]
+
+    def tirs(images):
+        g = garde.Garde(r)
+        return ["CLIC_G" in g.decider(im)[0] for im in images], g
+    libre = [scene((400, 300, 1))] * 6
+    assert any(tirs(libre)[0])
+    t, g = tirs([poule(scene((400, 300, 1)), 384, 320)] * 7)
+    assert not any(t) and g.epargnes == 1
+    # Loin de la cible, il ne gêne pas ; et seul à l'écran, il ne risque rien.
+    assert any(tirs([poule(scene((400, 300, 1)), 600, 305)] * 6)[0])
+    assert not any(tirs([poule(scene(), 400, 300)] * 20)[0])
+    # Il passe derrière le raton, invisible : le garde s'en souvient et attend qu'il soit ressorti.
+    passage = [poule(scene((400, 300, 1)), x, 302) for x in range(330, 380, 7)] + [scene((400, 300, 1))] * 5
+    assert not any(tirs(passage)[0][-5:])
+    # Un ami sans monstre ne suffit pas à monter la garde.
+    garde.sauver("Autre", garde.Reglage(exemples=r.exemples[1:]))
+    assert not garde.pret("Autre") and garde.pret("Jeu")
+
+
+def test_reglage_d_avant_les_amis(tmp_path, monkeypatch):
+    import json
+    from robot import sessions
+    monkeypatch.setattr(sessions, "RACINE", tmp_path)
+    garde.sauver("Jeu", reglage())
+    f = sessions.dossier_jeu("Jeu") / "garde" / "reglage.json"
+    d = json.loads(f.read_text(encoding="utf8"))
+    del d["exemples"][0]["ami"]
+    f.write_text(json.dumps(d), encoding="utf8")
+    assert garde.pret("Jeu")

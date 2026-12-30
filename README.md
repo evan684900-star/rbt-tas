@@ -63,7 +63,9 @@ Il surveille un endroit pendant que tu es absent, et tire sur les monstres que t
 2. Choisis si besoin **la zone à surveiller** et **la touche qui sort l'arme**.
 3. Si ton jeu affiche un signe quand un mur bloque le tir, montre-le aussi : tant qu'il le voit, il ne tire pas.
    Sans ce signe, il abandonne une cible après 3 secondes de tir sans résultat.
-4. À l'étape 3, choisis **Monter la garde**. `F8` l'arrête.
+4. Des bêtes à épargner ? Choisis **Un ami à ne jamais toucher** et entoure-les. Il retient son tir quand elles sont dans sa
+   ligne de mire. Seule limite : une bête entièrement cachée derrière un monstre dès le début, il ne peut pas la voir.
+5. À l'étape 3, choisis **Monter la garde**. `F8` l'arrête.
 
 Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
 

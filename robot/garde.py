@@ -20,6 +20,7 @@ TIR_MAXI = 45       # 3 s de tir sans que la cible disparaisse : elle est sans d
 RAFALE = 8          # images de tir d'affilée avant de relâcher : certaines armes veulent un clic par balle
 OUBLI = 120         # images (8 s) pendant lesquelles on ignore une cible intouchable
 MAXI = 8            # exemples
+SOUVENIR = 10       # images pendant lesquelles un ami perdu de vue est censé être encore là, caché derrière la cible
 
 
 @dataclass
@@ -29,6 +30,7 @@ class Exemple:
     hauteur: int        # hauteur de la fenêtre lors de la capture
     seuil: float
     bloque: bool = False    # signe affiché par le jeu quand le tir ne passe pas, au lieu d'un monstre
+    ami: bool = False       # à ne jamais toucher
 
 
 def _tableau(image):
@@ -44,7 +46,7 @@ def _reduire(a, k):
     return cv2.resize(a, (max(6, round(a.shape[1] * k)), max(6, round(a.shape[0] * k))), interpolation=cv2.INTER_AREA)
 
 
-def nouvel_exemple(image, zone, nom, bloque=False):
+def nouvel_exemple(image, zone, nom, bloque=False, ami=False):
     """Exemple pris sur une capture. Le décor de la même capture sert à régler la sévérité."""
     l, h = image.size
     x, y, d, b = round(zone[0] * l), round(zone[1] * h), round(zone[2] * l), round(zone[3] * h)
@@ -64,7 +66,7 @@ def nouvel_exemple(image, zone, nom, bloque=False):
         raise ValueError("Il y a la même chose ailleurs à l'écran : je risquerais de tirer sur le décor. "
                          "Entoure un détail plus reconnaissable, ou cadre un seul monstre.")
     return Exemple(nom, image.crop((x, y, d, b)), h, round(max(SEUIL_MINI, (1 + ailleurs) / 2 - 0.1), 3),
-                   bloque)
+                   bloque, ami)
 
 
 @dataclass
@@ -86,7 +88,7 @@ def charger(jeu):
     try:
         r = json.loads((d / "reglage.json").read_text(encoding="utf8"))
         exemples = [Exemple(e["nom"], Image.open(d / e["image"]).convert("RGB"), e["hauteur"], e["seuil"],
-                            e["bloque"])
+                            e["bloque"], e.get("ami", False))
                     for e in r["exemples"]]
         return Reglage(tuple(r["zone"]), r["arme"], exemples)
     except (OSError, ValueError, KeyError, TypeError):
@@ -102,13 +104,13 @@ def sauver(jeu, reglage):
     for k, e in enumerate(reglage.exemples):
         e.image.save(d / f"exemple_{k}.png")
         liste.append({"nom": e.nom, "image": f"exemple_{k}.png", "hauteur": e.hauteur, "seuil": e.seuil,
-                      "bloque": e.bloque})
+                      "bloque": e.bloque, "ami": e.ami})
     (d / "reglage.json").write_text(json.dumps({"zone": reglage.zone, "arme": reglage.arme, "exemples": liste},
                                                ensure_ascii=False), encoding="utf8")
 
 
 def pret(jeu):
-    return any(not e.bloque for e in charger(jeu).exemples)
+    return any(not e.bloque and not e.ami for e in charger(jeu).exemples)
 
 
 class Detecteur:
@@ -140,7 +142,7 @@ class Detecteur:
         vue = _tableau(image.crop((x0, y0, max(int(d * l), x0 + 1), max(int(b * h), y0 + 1))))
         meilleur = None
         for k, modeles in self.prets.items():
-            modeles = [(e, m) for e, m in modeles if e.bloque == bloque]
+            modeles = [(e, m) for e, m in modeles if e.bloque == bloque and not e.ami]
             if not modeles:
                 continue
             petite = _reduire(vue, k) if k < 1 else vue
@@ -160,6 +162,30 @@ class Detecteur:
         return meilleur
 
 
+    def amis(self, image, point):
+        """Les amis aux environs de ce point : [((x, y), (demi-largeur, demi-hauteur))], en fractions de la fenêtre."""
+        l, h = image.size
+        if self.prets is None or self.hauteur != h:
+            self._preparer(h)
+        r = []
+        for k, modeles in self.prets.items():
+            for e, m in modeles:
+                if not e.ami:
+                    continue
+                ml, mh = m.shape[1] / k, m.shape[0] / k
+                x0, y0 = max(0, int(point[0] * l - 2.5 * ml)), max(0, int(point[1] * h - 2.5 * mh))
+                vue = _tableau(image.crop((x0, y0, min(l, int(point[0] * l + 2.5 * ml)), min(h, int(point[1] * h + 2.5 * mh)))))
+                petite = _reduire(vue, k) if k < 1 else vue
+                if m.shape[0] > petite.shape[0] or m.shape[1] > petite.shape[1]:
+                    continue
+                c = _carte(petite, m)
+                while c.max() >= e.seuil and len(r) < 20:
+                    y, x = divmod(int(c.argmax()), c.shape[1])
+                    r.append((((x0 + (x + m.shape[1] / 2) / k) / l, (y0 + (y + m.shape[0] / 2) / k) / h), (ml / 2 / l, mh / 2 / h)))
+                    c[max(0, y - m.shape[0] // 2): y + m.shape[0] // 2 + 1, max(0, x - m.shape[1] // 2): x + m.shape[1] // 2 + 1] = -1
+        return r
+
+
 class Garde:
     """Décide à chaque image : renvoie (touches, None, visée)."""
 
@@ -174,6 +200,30 @@ class Garde:
         self.empeche = 0        # images d'affilée où le jeu dit que le tir est bloqué
         self.intouchables = []  # [(position, jusqu'à quand)]
         self.a_un_signe = any(e.bloque for e in reglage.exemples)
+        self.a_des_amis = any(e.ami for e in reglage.exemples)
+        self.amis = []          # [(position, vitesse, demi-taille, dernière fois vu)]
+        self.retenu = 0         # images d'affilée où un ami est dans la ligne de mire
+        self.epargnes = 0       # tirs retenus pour un ami
+
+    def _ami_en_danger(self, image):
+        """Un ami est-il là où je vais tirer, ou juste à côté ? Le temps que le clic parte, il aura bougé."""
+        suivis = []
+        for p, taille in self.detecteur.amis(image, self.visee):
+            vitesse = (0.0, 0.0)
+            for a in self.amis:
+                q, v, _, vu = a
+                dt = self.temps - vu
+                if abs(q[0] + v[0] * dt - p[0]) < taille[0] and abs(q[1] + v[1] * dt - p[1]) < taille[1]:
+                    vitesse = ((p[0] - q[0]) / max(dt, 1), (p[1] - q[1]) / max(dt, 1))
+                    self.amis.remove(a)
+                    break
+            suivis.append((p, vitesse, taille, self.temps))
+        # Un ami perdu de vue continue sans doute sur sa lancée, caché derrière la cible.
+        self.amis = suivis + [a for a in self.amis if self.temps - a[3] <= SOUVENIR]
+        x, y = self.visee
+        # Où il est maintenant, et où il sera quand le clic partira.
+        return any(abs(q[0] + v[0] * (self.temps - vu + d) - x) < 1.3 * t[0] and abs(q[1] + v[1] * (self.temps - vu + d) - y) < 1.3 * t[1]
+                   for q, v, t, vu in self.amis for d in (0, 1))
 
     def decider(self, image, reprise=False):
         if reprise:
@@ -201,6 +251,15 @@ class Garde:
             return {self.reglage.arme}, None, self.visee
         if not trouve:  # on ne tire pas dans le vide
             return set(), None, self.visee
+        if self.a_des_amis and self._ami_en_danger(image):
+            self.epargnes += not self.retenu
+            self.retenu += 1
+            self.rafale, self.debut_tir = RAFALE, 0     # il faudra un nouveau clic
+            if self.retenu >= 8:        # il reste devant, ou c'est lui que je prends pour un monstre : cherchons ailleurs
+                self.intouchables.append((self.visee, self.temps + 15))
+                self.retenu = 0
+            return set(), None, self.visee
+        self.retenu = 0
         # On vise d'abord, puis on regarde si le jeu dit qu'un mur gêne.
         mur = self.a_un_signe and self.detecteur.chercher(image, bloque=True) is not None
         self.empeche = self.empeche + 1 if mur else 0
