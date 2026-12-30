@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from . import ecrit, experts, infos, missions, sessions
+from . import ecrit, experts, infos, missions, sessions, souvenirs
 from .objets import _simple
 from .touches import CLICS, TOUCHES, etiquette
 
@@ -87,6 +87,7 @@ _APPUI = 3            # images pendant lesquelles une touche demandée reste enf
 _FOIS = 0.4           # secondes pour un appui et son relâchement, quand il en faut plusieurs
 _FRAICHE = 8.0        # secondes pendant lesquelles une lecture de l'écran reste valable
 _DISPARU = 2.5        # secondes sans voir un texte avant de le croire parti : une lecture peut le rater
+_LASSE = 20.0            # secondes au même endroit avant de ne plus croire à la réponse du joueur
 _COINCE = 1.5         # secondes à marcher sans que l'image change
 _ENTRE_APPUIS = 1.0   # secondes entre deux appuis tant que la condition dure
 _DUREE = r"(\d+(?:[.,]\d+)?)\s*(secondes?|sec|s|minutes?|min|mn)\b"
@@ -99,7 +100,7 @@ class Regle:
     touche: str = None
     delai: float = 0.0
     info: str = None          # nom de la zone surveillée, ou texte à voir, ou touche du geste
-    signe: str = "<"          # < > =, coup, calme (pas de coup), texte, absent (texte parti), geste ou bloque
+    signe: str = "<"          # < > =, coup, calme (pas de coup), texte, absent (texte parti), geste, bloque ou lieu
     seuil: float = 0.0
     action: str = None        # touche, interdire, seulement, que, aller, immobile, attendre, reculer, cliquer ou arreter
     barre: bool = False       # une barre se lit en pour cent
@@ -108,6 +109,7 @@ class Regle:
     avec: tuple = ()          # autres conditions, toutes nécessaires : (info, signe, seuil, barre)
     depuis: float = 0.0       # secondes pendant lesquelles la condition doit rester vraie avant d'agir
     cible: str = None         # texte sur lequel cliquer
+    point: tuple = None       # où cliquer, en fractions de la fenêtre
     fois: int = 1             # appuis à la suite
     pendant: float = 0.0      # secondes que dure l'action une fois lancée
     maintenir: bool = False   # la touche reste enfoncée tant que c'est vrai
@@ -154,7 +156,7 @@ class Regle:
         quoi = {"touche": garde, "interdire": f"je ne vais pas vers {cote}" if self.sens else f"je n'utilise pas {t}", "immobile": "je ne bouge plus",
                 "seulement": f"j'appuie sur {t}{tenue}, et jamais autrement", "que": f"j'ai le droit d'utiliser {t}, et jamais autrement",
                 "aller": f"je vais vers {cote}", "reculer": "je pars dans l'autre sens", "attendre": "je lâche tout et j'attends", "arreter": "je m'arrête",
-                "cliquer": f"je clique sur « {self.cible} »"}[self.action] + (duree if self.action != "touche" else "")
+                "cliquer": "je clique là où tu m'as montré" if self.point else f"je clique sur « {self.cible} »"}[self.action] + (duree if self.action != "touche" else "")
         si = " et ".join(_dire(*c) for c in self.conditions) + (f" depuis {self.depuis:g} s" if self.depuis else "")
         return f"{si[0].upper()}{si[1:]}, {quoi}."
 
@@ -169,7 +171,8 @@ def _dire(info, signe, seuil, barre):
         return f"si « {info} » est {({'<': 'sous', '>': 'au-dessus de', '=': 'à'})[signe]} {seuil:g}{' %' if barre else ''}"
     return {"coup": f"quand « {info} » vient de baisser", "calme": f"quand « {info} » ne vient pas de baisser",
             "texte": f"quand je lis « {info} » à l'écran", "absent": f"quand « {info} » n'est pas écrit à l'écran",
-            "geste": f"quand j'appuie sur {_nom(info or '')}", "bloque": "quand j'avance sans que rien ne bouge"}[signe]
+            "geste": f"quand j'appuie sur {_nom(info or '')}", "bloque": "quand j'avance sans que rien ne bouge",
+            "lieu": "quand je revois cet endroit"}[signe]
 
 
 def _touche_citee(t):
@@ -646,6 +649,18 @@ def comprendre(ligne, zones=(), connues=None):
     return _decoder(_phrase(_citations(ligne, textes), zones, connues), textes)
 
 
+def dans_un_lieu(ligne, lieu, connues=None):
+    """« appuie sur E », dit devant un endroit précis : [Regle], ou un texte qui dit ce qui coince."""
+    textes, connues = [], connues or {}
+    t = _nettoyer(_citations(ligne, textes), " ".join(connues))
+    t = re.sub(r"^(?:(?:tu dois|il faut|faut|tu peux|dois|que tu) )+", "", t)
+    if not t:
+        return "Dis-moi quoi faire, par exemple « appuie sur E »."
+    r = _decoder(_faire(t, {"info": lieu, "signe": "lieu"}, connues), textes)
+    r = [_verifier(x) for x in (r if isinstance(r, list) else [r])]
+    return next((x for x in r if isinstance(x, str)), r)
+
+
 # D'autres façons de dire « si … , … »
 _TOURNURES = [(rf"^(.*\bcliqu\w* .*\bzq[a-z]\b),? {_SI} (?:(?:tu |je )?(?:la |le |les |l')(?:vois|lis|voit)|(?:il|elle|ca) (?:apparait|s'affiche|est la|est affichee?))$", r"\1"),
               (r"^(.+?),? jusqu'a ce que? (.*\bzq[a-z]\b.*)$", r"si faux que \2, \1 sans arret"),
@@ -849,6 +864,8 @@ class Consignes:
     """Corrige les touches choisies par le robot. `arret` se remplit s'il doit s'arrêter."""
 
     def __init__(self, regles, marche=("Q", "D")):
+        self.vus = {}           # endroit -> (depuis quand il est à l'écran, dernière fois)
+        self.lieux, self.ici = {}, None     # endroits dont le joueur a parlé (voir questions.py), et ceux que montre l'écran
         self.paires = [marche, ("GAUCHE", "DROITE")]
         self.paire = marche     # dernières touches de déplacement utilisées
         self.regles, self.arret = [r for r in regles if isinstance(r, Regle)], None
@@ -903,6 +920,8 @@ class Consignes:
             return set(info.split("+")) <= self.gestes
         if signe == "bloque":
             return self.coince
+        if signe == "lieu":
+            return None if self.ici is None else info in self.ici
         if signe in ("coup", "calme"):
             if lues.get(info) is None:
                 return None
@@ -925,6 +944,19 @@ class Consignes:
         if texte not in self.trouves:
             self.trouves[texte] = ecrit.trouver(texte, self.lecture)
         return self.trouves[texte]
+
+    def _endroits(self, r, maintenant):
+        """Les endroits connus que montre l'écran. Si la réponse n'y change rien depuis longtemps, le robot reprend la main."""
+        ici = set()
+        for n, v in self.lieux.items():
+            if 1 - v @ r <= souvenirs.PAREIL:
+                debut, derniere = self.vus.get(n, (maintenant, maintenant))
+                if maintenant - derniere > 5:       # il en était parti
+                    debut = maintenant
+                self.vus[n] = (debut, maintenant)
+                if maintenant - debut < _LASSE:
+                    ici.add(n)
+        return ici
 
     def _bloque(self, touches, image, maintenant):
         """Vrai si le robot marche depuis un moment devant une image qui ne change pas."""
@@ -957,11 +989,11 @@ class Consignes:
         """Pose le curseur sur le texte, puis clique."""
         debut = self.dernier.get(k, -1e9)
         if maintenant - debut >= 0.45:
-            ligne = self._ligne(r.cible) if self.ecran and self.ecran.t is not None and maintenant - self.ecran.t < _FRAICHE else None
-            if ligne is None or maintenant - debut < max(r.delai, _ENTRE_APPUIS) or not self._relu(k, r):
+            ligne = None if r.point else self._ligne(r.cible) if self.ecran and self.ecran.t is not None and maintenant - self.ecran.t < _FRAICHE else None
+            if ligne is None and not r.point or maintenant - debut < max(r.delai, _ENTRE_APPUIS) or not self._relu(k, r):
                 return set()
             debut = self.dernier[k] = maintenant
-            self.vises[k] = ligne.centre
+            self.vises[k] = r.point or ligne.centre
         self.vise = self.vises[k]
         return {"CLIC_G"} if 0.15 <= maintenant - debut < 0.35 else set()
 
@@ -975,6 +1007,9 @@ class Consignes:
         touches = set(touches)
         self.ecran, self.vise, self.dit = ecran, None, ""
         self.gestes, self.coince = set(touches), self._bloque(touches, image, maintenant)
+        if self.lieux:
+            r = None if image is None else souvenirs.forme(image)
+            self.ici = None if r is None else self._endroits(r, maintenant)
         self.debut = maintenant if self.debut is None else self.debut
         for g, d in self.paires:
             if (g in touches) != (d in touches):

@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import consignes, ecrit, experts, garde, infos, manette, raisons, sessions, souvenirs
+from . import consignes, ecrit, experts, garde, infos, manette, questions, raisons, sessions, souvenirs
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -44,6 +44,7 @@ class Etat:
     reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
     apercu: Image.Image | None = None
     derniere_session: str | None = None
+    questions: int = 0          # ce que le robot veut demander après sa partie
     fini: int = 0               # augmente à chaque fin de tâche
 
 
@@ -159,7 +160,9 @@ class Moteur:
             self.etat.message = ""
         cerveau.leger()
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
-        memoire = souvenirs.Souvenirs.du_jeu(jeu)
+        memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
+        if memoire:
+            memoire.ajouter(questions.ecrans_connus(jeu))
 
         def decider(image, petite, reprise, lues):
             nonlocal dit
@@ -178,11 +181,18 @@ class Moteur:
                 perdu = memoire.regarder(petite, time.perf_counter())
                 prudent = memoire.prudent(time.perf_counter())
                 self.etat.perdu += perdu / IPS
+                if perdu:
+                    carnet.noter("inconnu", image, petite, 1 / IPS)
             touches, certitude, vise = cerveau.decider(np.stack(pile), lues, prudent)
             if not self.etat.main_humaine:
                 t = time.perf_counter()
                 vie = next((z.nom for z, _ in self.etat.infos if z.role == "vie"), None)
                 touches = reflexion.appliquer(touches, petite, {z.nom: v for z, v in self.etat.infos}, t, vie)
+                if reflexion.bilan["figes"] > vus["figes"]:
+                    carnet.noter("bloque", image, petite)
+                if reflexion.bilan["boucles"] > vus["boucles"]:
+                    carnet.noter("boucle", image, petite, touche=reflexion.bloquees[-1][1])
+                vus.update(reflexion.bilan)
                 if reflexion.pense:
                     self.etat.pense, dit = reflexion.pense, t
                 elif perdu:
@@ -194,8 +204,11 @@ class Moteur:
         self._obeir(fenetre, jeu, decider)
         self.etat.message += reflexion.bilan_ecrit()
         if self.etat.perdu >= 3:
-            self.etat.message += (f" J'étais perdu pendant {self.etat.perdu:.0f} s : retrouve ces moments dans Analyses, « Revoir cette partie », "
-                                  "et montre-moi quoi y faire.")
+            self.etat.message += f" J'étais perdu pendant {self.etat.perdu:.0f} s."
+        if self.etat.derniere_session:
+            self.etat.questions = n = questions.preparer(jeu, carnet, self.etat.derniere_session)
+            if n:
+                self.etat.message += f" J'ai {n} question{'s' if n > 1 else ''} pour toi !"
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
@@ -203,7 +216,7 @@ class Moteur:
 
     def _obeir(self, fenetre, jeu, decider, expert=False):
         """Boucle de jeu où les consignes écrites du joueur corrigent les décisions du robot."""
-        c, dit = consignes.Consignes.du_jeu(jeu), 0.0
+        c, dit = questions.completer(jeu, consignes.Consignes.du_jeu(jeu)), 0.0
         yeux = ecrit.Yeux() if any(r.lit for r in c.regles) else None
 
         def corrige(image, petite, reprise, lues):

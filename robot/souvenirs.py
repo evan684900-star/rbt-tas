@@ -12,6 +12,8 @@ MAXI = 4000         # écrans retenus
 MINI = 300          # avec moins d'écrans montrés, tout paraîtrait inconnu
 SEUILS = (0.3, 0.55)    # bornes de l'écart à partir duquel un écran est inconnu
 PAS = 5             # une image regardée sur 5
+PAREIL = 0.08       # écart sous lequel deux écrans montrent le même endroit
+CONTRASTE = 40      # un écran presque uni (fondu au noir) n'est pas un endroit
 PRUDENCE = 6.0      # secondes de prudence avant de tout retenter : sinon il resterait coincé dans un menu inconnu
 PERDU = 1.5         # secondes d'inconnu avant de se dire perdu : une explosion ou un fondu ne compte pas
 
@@ -21,6 +23,27 @@ def resumer(images):
     s = images.reshape(-1, CASES, 7, CASES, 7).mean(axis=(2, 4), dtype=np.float32).reshape(len(images), -1)
     s -= s.mean(axis=1, keepdims=True)
     return s / (np.linalg.norm(s, axis=1, keepdims=True) + 20)
+
+
+def forme(image):
+    """Les formes d'un écran 84x84, pour reconnaître un endroit précis. None s'il n'y a presque rien dessus."""
+    s = image.reshape(CASES, 7, CASES, 7).mean(axis=(1, 3), dtype=np.float32).ravel()
+    s -= s.mean()
+    n = np.linalg.norm(s)
+    return s / n if n >= CONTRASTE else None
+
+
+def glisse(a, b, maxi=4):
+    """Ressemblance de deux écrans 84x84 (1 : identiques), même si la caméra a un peu bougé entre les deux."""
+    a, b = (x.reshape(28, 3, 28, 3).mean(axis=(1, 3), dtype=np.float32) for x in (a, b))
+    mieux = -1.0
+    for dy in range(-maxi, maxi + 1):
+        for dx in range(-maxi, maxi + 1):
+            x = a[max(0, dy):28 + min(0, dy), max(0, dx):28 + min(0, dx)]
+            y = b[max(0, -dy):28 + min(0, -dy), max(0, -dx):28 + min(0, -dx)]
+            x, y = x - x.mean(), y - y.mean()
+            mieux = max(mieux, float((x * y).sum() / (np.linalg.norm(x) * np.linalg.norm(y) + 1e-3)))
+    return mieux
 
 
 def _ecarts(a, b):
@@ -53,6 +76,11 @@ class Souvenirs:
         images, blocs = np.concatenate(images), np.concatenate(blocs)
         g = np.linspace(0, len(images) - 1, min(MAXI, len(images))).astype(int)
         return cls(images[g], blocs[g])
+
+    def ajouter(self, images):
+        """Des écrans que le joueur a expliqués sans y jouer."""
+        if images:
+            self.vus = np.concatenate([self.vus, resumer(np.stack(images))])
 
     def reprendre(self):
         """La partie a repris : on oublie ce qu'on pensait."""

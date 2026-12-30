@@ -5,14 +5,14 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, recettes, raisons, sessions, souvenirs, stockage
+from . import analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, questions, recettes, raisons, sessions, souvenirs, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
@@ -33,6 +33,8 @@ QMainWindow, QDialog, QScrollArea, #page { background: #0b0b0b; border: 0; }
 #valeur { font-size: 24px; font-weight: 600; }
 #etat { font-size: 14px; }
 #etat[erreur="true"] { color: #f18a59; }
+#retour { color: #7fd1a0; }
+#retour[erreur="true"] { color: #f18a59; }
 #ecran { background: #0b0b0b; border-radius: 8px; color: #9c9c9c; }
 QPushButton { background: #262626; border: 1px solid #363636; border-radius: 8px; padding: 8px 14px; }
 QPushButton:hover { background: #303030; }
@@ -739,6 +741,196 @@ class DialogueRaisons(QDialog):
         raisons.sauver(self.jeu, self.raisons, self.habitudes)
 
 
+class ImageAPointer(QLabel):
+    """Une capture du jeu : le joueur clique là où le robot doit cliquer."""
+
+    def __init__(self, image, taille_max, fini):
+        super().__init__()
+        self.setPixmap(en_pixmap(image).scaled(taille_max, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.setFixedSize(self.pixmap().size())
+        self.point, self.fini = None, fini
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def mousePressEvent(self, e):
+        self.point = (min(max(e.position().x() / self.width(), 0), 0.999), min(max(e.position().y() / self.height(), 0), 0.999))
+        self.update()
+        self.fini()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.point:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            x, y = round(self.point[0] * self.width()), round(self.point[1] * self.height())
+            for couleur, epaisseur in (("#000000", 6), ("#ffd23f", 3)):
+                p.setPen(QPen(QColor(couleur), epaisseur))
+                p.drawEllipse(QPoint(x, y), 13, 13)
+
+
+class DialogueQuestions(QDialog):
+    """Les questions du robot après une partie, une par une, puis les réponses déjà données."""
+
+    def __init__(self, parent, jeu):
+        super().__init__(parent)
+        self.setWindowTitle("Les questions du robot")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setMinimumWidth(680)
+        self.jeu, self.attente = jeu, questions.ouvertes(jeu)
+        self.total, self.q, self.image, self.page = len(self.attente), None, None, None
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(20, 18, 20, 18)
+        self.v.setSpacing(12)
+        self.dit = texte("", "retour", True)
+        self.v.addWidget(self.dit)
+        self.dit.hide()
+        self.suivante()
+
+    def _dire(self, message, erreur=False):
+        self.dit.setText(message)
+        self.dit.setVisible(bool(message))
+        changer(self.dit, "erreur", erreur)
+
+    def _nouvelle_page(self):
+        if self.page:
+            self.v.removeWidget(self.page)
+            self.page.hide()
+            self.page.deleteLater()
+        self.page, self.image = QWidget(), None
+        self.v.addWidget(self.page)
+        v = QVBoxLayout(self.page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        return v
+
+    def suivante(self):
+        if not self.attente:
+            return self._bilan()
+        self.q = q = self.attente.pop(0)
+        v = self._nouvelle_page()
+        v.addWidget(texte(f"Question {self.total - len(self.attente)} sur {self.total}", "doux"))
+        v.addWidget(texte(q.texte, "etat", True))
+        photo = questions.capture(self.jeu, q)
+        if photo:
+            self.image = ImageAPointer(photo, QSize(640, 360), self._pointe)
+            v.addWidget(self.image, 0, Qt.AlignmentFlag.AlignHCenter)
+        if q.genre == "raison":
+            self._boutons(v, ("Oui, c'est ça", lambda: self._trancher(True), "principal"), ("Non, c'est faux", lambda: self._trancher(False), ""),
+                          ("Je ne sais pas", lambda: self._classer(questions.IGNOREE), ""))
+            return
+        self.reponse = QLineEdit()
+        self.reponse.setObjectName("cherche")
+        self.reponse.setMaxLength(200)
+        self.reponse.setPlaceholderText({"touche": "recharger", "coup": "recule, esquive, saute…"}.get(
+            q.genre, "appuie sur E, saute, attends, clique sur \"Continuer\"…"))
+        self.reponse.returnPressed.connect(self.repondre)
+        if photo:
+            v.addWidget(texte("Écris ce que je dois faire, ou clique sur l'image si je dois cliquer là.", "doux", True))
+            t = self._lire(photo)
+            if t:
+                self.reponse.setText(f"appuie sur {etiquette(t)}")
+        ligne = QHBoxLayout()
+        ligne.addWidget(self.reponse, 1)
+        b = bouton("Répondre", self.repondre, "principal")
+        b.setAutoDefault(False)
+        ligne.addWidget(b)
+        v.addLayout(ligne)
+        if q.endroit:
+            self._boutons(v, ("Attends, ça passe", lambda: self._donner("attends"), ""), ("Rien de spécial", lambda: self._classer(questions.NORMAL), ""),
+                          ("Je te montrerai", lambda: self._classer(questions.MONTRER), ""), ("Plus tard", self._plus_tard, ""))
+        else:
+            self._boutons(v, ("Ne me le demande plus", lambda: self._classer(questions.IGNOREE), ""), ("Plus tard", self._plus_tard, ""))
+        self.reponse.setFocus()
+
+    @staticmethod
+    def _lire(photo):
+        """Le jeu écrit souvent la réponse : « Appuie sur E pour parler »."""
+        try:
+            return ecrit.touche_demandee(ecrit.lire(photo))
+        except Exception:       # la lecture n'est qu'un coup de pouce
+            return None
+
+    @staticmethod
+    def _boutons(v, *choix):
+        ligne = QHBoxLayout()
+        for titre, action, nom in choix:
+            b = bouton(titre, action, nom)
+            b.setAutoDefault(False)     # Entrée valide la réponse écrite, pas un autre bouton
+            ligne.addWidget(b)
+        ligne.addStretch()
+        v.addLayout(ligne)
+
+    def _pointe(self):
+        if self.q.endroit:
+            self.reponse.setText("")
+            self.reponse.setPlaceholderText("cliquer là où tu as mis le rond : valide avec « Répondre »")
+
+    def repondre(self):
+        self._donner(self.reponse.text())
+
+    def _donner(self, dit):
+        point = self.image.point if self.image and not dit.strip() else None
+        zones = infos.charger(self.jeu)
+        if not any(z.role == "vie" for z in zones):     # le jeu peut avoir une barre de vie que le robot connaît déjà
+            zones = [*zones, infos.Zone("Ma vie", "vie", "barre", (0, 0, 1, 1))]
+        ok, message = questions.repondre(self.jeu, self.q, dit, point, zones)
+        self._dire(message, not ok)
+        if ok:
+            self.suivante()
+
+    def _trancher(self, vrai):
+        self._dire(questions.trancher(self.jeu, self.q, vrai))
+        self.suivante()
+
+    def _classer(self, etat):
+        questions.classer(self.jeu, self.q, etat)
+        self._dire({questions.NORMAL: "D'accord, je continue normalement quand je le revois.",
+                    questions.MONTRER: "Super ! Clique sur « Regarde-moi jouer », passe par là, puis « Entraîne-toi »."}.get(etat, "D'accord, je ne demande plus."))
+        self.suivante()
+
+    def _plus_tard(self):
+        self._dire("")
+        self.suivante()
+
+    def _bilan(self):
+        v = self._nouvelle_page()
+        self.q = None
+        donnees = [q for q in questions.charger(self.jeu) if q.etat != questions.OUVERTE]
+        v.addWidget(texte("C'est tout, merci !" if self.total else "Tes réponses", "soustitre"))
+        v.addWidget(texte("Je m'en sers dès la prochaine partie. Si une réponse ne va plus, fais-la-moi oublier." if donnees else
+                          "Je n'ai pas de question pour l'instant.", "doux", True))
+        liste = QWidget()
+        g = QVBoxLayout(liste)
+        g.setContentsMargins(0, 0, 8, 0)
+        for q in reversed(donnees):
+            ligne = QHBoxLayout()
+            photo = questions.capture(self.jeu, q)
+            if photo:
+                petite = QLabel()
+                petite.setPixmap(en_pixmap(photo).scaled(QSize(128, 72), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                ligne.addWidget(petite)
+            quoi = {questions.NORMAL: "rien de spécial", questions.MONTRER: "tu me montreras", questions.IGNOREE: "tu ne sais pas"}.get(q.etat, q.faire)
+            sujet = "Ici" if q.endroit else {"touche": etiquette(q.detail), "coup": "Quand on me touche"}.get(q.genre) or q.texte.replace(" C'est bien pour ça ?", "")
+            ligne.addWidget(texte(f"{sujet} : {quoi}", "", True), 1)
+            ligne.addWidget(bouton("Oublier", lambda q=q: self._oublier(q)))
+            g.addLayout(ligne)
+        g.addStretch()
+        if donnees:
+            defile = QScrollArea()
+            defile.setWidgetResizable(True)
+            defile.setWidget(liste)
+            liste.setObjectName("page")
+            defile.setMinimumHeight(min(90 * len(donnees) + 20, 320))
+            v.addWidget(defile, 1)
+        ligne = QHBoxLayout()
+        ligne.addStretch()
+        ligne.addWidget(bouton("Fermer", self.accept, "principal"))
+        v.addLayout(ligne)
+
+    def _oublier(self, q):
+        questions.oublier(self.jeu, q)
+        self._bilan()
+
+
 class DialogueManette(QDialog):
     """Quelle touche du clavier fait la même chose que chaque bouton de la manette."""
 
@@ -1000,11 +1192,13 @@ class PageJouer(QWidget):
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
         self.c_jouer.corps.addWidget(self.joueur)
         self.b_jouer = bouton("À toi de jouer !", self.jouer, "principal")
+        self.b_questions = bouton("Ses questions", self.voir_questions)
         for c, b in ((self.c_voir, self.b_voir), (self.c_apprendre, self.b_apprendre),
                      (self.c_jouer, self.b_jouer)):
             c.corps.addWidget(b)
             etapes.addWidget(c)
         self.c_apprendre.corps.addWidget(self.b_echanger)
+        self.c_jouer.corps.addWidget(self.b_questions)
         self.b_stop = bouton("Arrêter (F8)", moteur.arreter, "stop")
         etapes.addWidget(self.b_stop)
         etapes.addStretch()
@@ -1078,6 +1272,10 @@ class PageJouer(QWidget):
             t = "Aucune partie à étudier pour l'instant."
         self.a_etudier.setText(t)
         self.b_echanger.setVisible(self.a_un_cerveau and Cerveau.chemin_autre(jeu).exists())
+        demandes = questions.charger(jeu) if jeu else []
+        n = sum(q.etat == questions.OUVERTE for q in demandes)
+        self.b_questions.setVisible(bool(demandes))
+        self.b_questions.setText(f"Répondre à ses questions ({n})" if n else "Mes réponses")
         zones = infos.charger(jeu) if jeu else []
         connue = bool(jeu) and experts.connait_la_vie(jeu)
         if zones:
@@ -1109,6 +1307,7 @@ class PageJouer(QWidget):
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_consignes.setEnabled(libre and jeu)
         self.b_raisons.setEnabled(libre and jeu)
+        self.b_questions.setEnabled(libre and jeu)
         self.b_manette.setEnabled(libre and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
         self.b_mission.setEnabled(libre and fen and jeu)
@@ -1138,6 +1337,12 @@ class PageJouer(QWidget):
 
     def voir_raisons(self):
         DialogueRaisons(self.window(), self.nom_jeu()).exec()
+
+    def voir_questions(self):
+        d = DialogueQuestions(self.window(), self.nom_jeu())
+        d.finished.connect(lambda _: self.rafraichir())
+        d.open()        # sans bloquer : le joueur est peut-être encore dans le jeu
+        return d
 
     def regler_manette(self):
         DialogueManette(self.window(), self.nom_jeu()).exec()
@@ -1834,6 +2039,9 @@ class Fenetre(QMainWindow):
             self.jouer.rafraichir()
             if e.derniere_session:  # une partie vient de finir : place aux analyses
                 self.aller(1)
+            if e.questions:
+                self.jouer.voir_questions()
+                QApplication.alert(self)    # l'appli clignote dans la barre des tâches
 
     def closeEvent(self, ev):
         self.moteur.arreter(attendre=True)  # relâche les touches et sauve la session
