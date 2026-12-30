@@ -1,13 +1,16 @@
+import sys
 import time
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
+from PySide6.QtWidgets import QApplication
 
-from robot import cerveau, consignes, ecrit, infos, interface, sessions, souvenirs
+from robot import cerveau, consignes, ecrit, infos, interface, moteur, sessions, souvenirs
 from robot.consignes import Consignes, comprendre
 from robot.ecrit import Ligne
+from robot.touches import NOMS
 from test_interface import fenetre  # noqa: F401
 from test_moteur import attendre, jeu  # noqa: F401
 
@@ -125,7 +128,7 @@ def test_compter_tenir_et_combiner():
     t = joue("quand je prends un coup, saute 3 fois", [(1.0, 1)] * 3 + [(0.8, 1)] * 27)
     assert sum("ESPACE" in b and "ESPACE" not in a for a, b in zip(t, t[1:])) == 3
     t = joue("quand je prends un coup, va à gauche pendant 2 secondes", [(1.0, 1)] * 3 + [(0.8, 1)] * 60, {"D"})
-    assert 40 <= sum("Q" in x for x in t) <= 48 and t[-1] == {"D"}
+    assert 28 <= sum("Q" in x for x in t) <= 32 and t[-1] == {"D"}
     t = joue("maintiens F quand ma vie est basse", [(0.9, 1), (0.2, 1), (0.2, 1), (0.9, 1)])
     assert [("F" in x) for x in t] == [False, True, True, False]
     assert {"MAJ", "CLIC_G"} in joue("maj clic gauche toutes les 2 secondes", [(1.0, 1)] * 40)
@@ -136,6 +139,8 @@ def test_attendre_et_chronometrer():
     assert "D" in t[5] and not any(t[11:24]) and any("J" in x for x in t[30:])
     t = joue("si ma vie est basse, attends 1 seconde puis appuie sur E", [(0.2, 1)] * 10 + [(0.9, 1)] + [(0.2, 1)] * 30, {"D"})
     assert next(k for k, x in enumerate(t) if "E" in x) in (26, 27)      # une seconde d'affilée, sans interruption
+    t = joue("quand ma vie est basse, attends 2 secondes", [(0.9, 1)] * 5 + [(0.2, 1)] * 100 + [(0.9, 1)] * 5 + [(0.2, 1)] * 40, {"D"})
+    assert 28 <= sum(not x for x in t[:105]) <= 32 and 28 <= sum(not x for x in t[105:]) <= 32      # une fois par alerte
     t = joue("va à gauche pendant 1 seconde toutes les 4 secondes", [(1.0, 1)] * 150, {"D"})
     assert t[10] == {"D"} and 28 <= sum(x == {"Q"} for x in t) <= 32
 
@@ -198,6 +203,7 @@ def test_reconnaitre_un_ecran_inconnu():
     assert not any(m.regarder(x, k / 15) for k, x in enumerate(decors(1, 90)))
     vus = [m.regarder(x, 10 + k / 15) for k, x in enumerate(decors(2, 90))]
     assert not any(vus[:20]) and all(vus[30:])
+    assert m.prudent(13) and not m.prudent(30)      # il finit par tout retenter, sinon il resterait coincé
     p = m.moments_perdus(np.concatenate([decors(1, 60), decors(2, 60), decors(1, 60), decors(2, 10)]), 15)
     assert not p[:55].any() and p[65:115].all() and not p[125:].any()       # un écran inconnu trop bref ne compte pas
 
@@ -208,3 +214,40 @@ def test_perdu_il_n_invente_pas():
     pile = np.zeros((4, 84, 84), np.uint8)
     assert cerveau.Cerveau.decider(c, pile)[0] >= {"D", "J"}
     assert all(cerveau.Cerveau.decider(c, pile, None, True)[0] - {"CLIC_G"} == {"D"} for _ in range(5))
+
+
+def test_perdu_du_debut_a_la_fin(jeu, monkeypatch):
+    """Une partie montrée, un cerveau, un décor jamais vu : le robot le dit, et on retrouve l'endroit après coup."""
+    m, s = jeu
+    n, touches = 600, np.zeros((600, len(NOMS)), np.uint8)
+    touches[:, NOMS.index("D")] = 1
+    sessions.enregistrer("Jeu", "humain", decors(1, n), touches, np.arange(n) / 15, np.ones(n, int), NOMS, np.array([]), Image.new("RGB", (64, 48)), 15)
+    net = cerveau.reseau(2)
+    net[-1].weight.data.zero_()
+    net[-1].bias.data[:] = cerveau.torch.tensor([3.0, 0.2])         # sûr pour D, hésitant pour J
+    cerveau.Cerveau(["D", "J"], net, np.full(2, 0.5, np.float32)).sauver("Jeu")
+    connu, inconnu = decors(1, 600), decors(2, 600)
+    vu = {"images": connu, "k": 0}
+
+    def reduire(image):
+        vu["k"] += 1
+        return vu["images"][vu["k"] % 600]
+
+    monkeypatch.setattr(moteur.Capteur, "reduire", staticmethod(reduire))
+    m.jouer(1, "Jeu")
+    attendre(lambda: s.tenues() == {"D", "J"})
+    time.sleep(1)
+    assert m.etat.perdu == 0
+    vu["images"] = inconnu
+    attendre(lambda: "jamais montré ça" in m.etat.pense and s.tenues() == {"D"})
+    time.sleep(3.5)         # le bilan ne parle que des vraies absences, au-delà de 3 s
+    m.arreter(attendre=True)
+    assert "J'étais perdu pendant" in m.etat.message and not s.tenues()
+
+    QApplication.instance() or QApplication(sys.argv)
+    robot = next(x for x in sessions.lister("Jeu") if x["auteur"] == "robot")
+    d = interface.DialogueRevoir(None, robot)
+    assert len(d.perdus) == 1 and not d.b_perdu.isHidden()
+    d.perdu_suivant()
+    assert d.i == d.perdus[0] > 10 and "perdu" in d.dit.text()
+    d.accept()

@@ -12,6 +12,7 @@ MAXI = 4000         # écrans retenus
 MINI = 300          # avec moins d'écrans montrés, tout paraîtrait inconnu
 SEUILS = (0.3, 0.55)    # bornes de l'écart à partir duquel un écran est inconnu
 PAS = 5             # une image regardée sur 5
+PRUDENCE = 6.0      # secondes de prudence avant de tout retenter : sinon il resterait coincé dans un menu inconnu
 PERDU = 1.5         # secondes d'inconnu avant de se dire perdu : une explosion ou un fondu ne compte pas
 
 
@@ -67,6 +68,9 @@ class Souvenirs:
                 self.perdu = t - self.depuis >= PERDU
         self.n += 1
         return self.perdu
+
+    def prudent(self, t):
+        return self.perdu and t - self.depuis < PRUDENCE
 
     def moments_perdus(self, images, ips):
         """Dans une partie enregistrée, vrai pour chaque image où le robot était perdu."""

@@ -862,6 +862,7 @@ class Consignes:
         self.lecture_ordre, self.ordre, self.ordres = None, None, {}
         self.vise, self.vises = None, {}    # où poser le curseur pour cliquer sur un texte
         self.debuts = {}        # numéro de règle -> depuis quand sa condition est vraie
+        self.etait = {}         # numéro de règle -> sa condition était-elle vraie juste avant
         self.jusqua = {}        # numéro de règle -> fin d'une action qui dure
         self.dit = ""           # ce que le robot vient de lire et ce qu'il en fait
         self.vies, self.coup = {}, {}   # nom de l'info -> dernière valeur, moment de la dernière baisse
@@ -1016,8 +1017,9 @@ class Consignes:
                     elif vraie:
                         vraie = maintenant - self.debuts.setdefault(k, maintenant) >= r.depuis
                 if r.pendant and r.action != "touche":
-                    if vraie:
+                    if vraie and not self.etait.get(k):     # une seule fois, quand ça devient vrai
                         self.jusqua[k] = maintenant + r.pendant
+                    self.etait[k] = self.etait.get(k) if vraie is None else vraie
                     vraie = maintenant < self.jusqua.get(k, -1e9)
                 if vraie and r.lit and (r.maintenir or r.action in ("aller", "reculer", "immobile", "attendre", "interdire")) and not r.pendant:
                     # Une action qui dure s'arrête dès que le message part, sans attendre la prochaine lecture.

@@ -126,7 +126,8 @@ dans tes pensées : « j'explore pour trouver la sortie » reste hors de sa port
 
 Le robot n'a pas de base de données sur les jeux : il ne connaît que ce que tu lui as montré. Il compare donc chaque écran avec ceux
 de tes parties. S'il n'a jamais rien vu qui y ressemble, il écrit « Tu ne m'as jamais montré ça » et évite les actions dont il
-n'est pas sûr, tout en continuant à avancer. Le message de fin dit combien de temps il était perdu.
+n'est pas sûr. Après quelques secondes il retente tout, pour ne pas rester coincé. Le message de fin dit combien de temps il
+était perdu.
 
 Pour l'aider, ouvre **Analyses**, **Revoir cette partie**, puis **Où il était perdu**. Tu vois les endroits à lui montrer.
 Il compare l'allure générale de l'écran : un petit ennemi nouveau dans un décor connu ne se remarque pas.

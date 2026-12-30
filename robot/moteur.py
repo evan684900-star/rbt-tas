@@ -169,15 +169,16 @@ class Moteur:
             pile.append(petite)
             while len(pile) < PILE:
                 pile.append(petite)
-            perdu = False
+            perdu = prudent = False
             if reprise or self.etat.main_humaine:
                 reflexion.reprendre()
                 if memoire:
                     memoire.reprendre()
             elif memoire:
                 perdu = memoire.regarder(petite, time.perf_counter())
+                prudent = memoire.prudent(time.perf_counter())
                 self.etat.perdu += perdu / IPS
-            touches, certitude, vise = cerveau.decider(np.stack(pile), lues, perdu)
+            touches, certitude, vise = cerveau.decider(np.stack(pile), lues, prudent)
             if not self.etat.main_humaine:
                 t = time.perf_counter()
                 vie = next((z.nom for z, _ in self.etat.infos if z.role == "vie"), None)
