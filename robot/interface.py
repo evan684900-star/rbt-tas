@@ -1533,6 +1533,7 @@ class PageAnalyses(QWidget):
     def voir_progression(self):
         self.progression.montrer(self.jeux.currentText(), self.toutes)
         self.pile.setCurrentIndex(2)
+        self.liste.clearSelection()
         self.b_suppr.setEnabled(False)      # aucune session n'est affichée
 
     def _montrer(self, rang):
