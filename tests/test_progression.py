@@ -72,6 +72,23 @@ def test_le_temps_de_reaction_choisi_survit_a_une_pause(monkeypatch):
     assert len(mesures) == 1    # choisi une fois, avant la pause, et pas remis en question après
 
 
+def test_il_ne_tient_pas_une_touche_plus_longtemps_que_le_joueur():
+    t = np.array([1, 1, 0, 1, 1, 1, 1, 0, 0, 1], bool)
+    assert cerveau.durees_appuis(t, [0] * 10).tolist() == [2, 4, 1]
+    assert cerveau.durees_appuis(t, [0] * 5 + [1] * 5).tolist() == [2, 2, 2, 1]
+    assert cerveau.durees_appuis(np.zeros(4, bool), [0] * 4).tolist() == []
+    c = cerveau.Cerveau(["DROITE", "ESPACE"], cerveau.reseau(2, 0), np.zeros(2), tenues={"ESPACE": 5})
+    im = np.zeros((4, 84, 84), np.uint8)     # seuils à zéro : le réseau voudrait tout tenir, toujours
+    tenu = [c.decider(im)[0] for _ in range(16)]
+    assert ["ESPACE" in x for x in tenu] == [True] * 5 + [False] * 3 + [True] * 5 + [False] * 3
+    assert all("DROITE" in x for x in tenu)  # durée inconnue : on n'y touche pas
+    c.oublier()
+    assert "ESPACE" in c.decider(im)[0]
+    partie()
+    c = cerveau.entrainer("Jeu", pas=5)
+    assert c.tenues and cerveau.Cerveau.charger("Jeu").tenues == c.tenues
+
+
 def test_une_sauvegarde_abimee_ne_bloque_rien():
     partie()
     cerveau._reprise("Jeu").write_bytes(b"n'importe quoi")

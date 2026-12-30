@@ -24,6 +24,8 @@ PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
 PREUVE = 2.5        # écart exigé, en marges d'erreur, pour croire qu'il a un temps de réaction
 CHOISIR = 0.6       # moment de l'entraînement où le temps de réaction est choisi : la suite ne travaille que celui-là
+RELACHER = 3        # images pendant lesquelles une touche tenue trop longtemps est relâchée : le jeu doit le voir
+ASSEZ_APPUIS = 5    # il faut avoir vu ce nombre d'appuis pour savoir combien de temps le joueur tient une touche
 SAUVEGARDE = 60     # secondes entre deux sauvegardes d'un entraînement en cours
 COEURS = torch.get_num_threads()
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
@@ -177,6 +179,16 @@ def _duree_appui(tenue):
     return max(1, round(tenue.sum() / max(debuts.sum(), 1)))
 
 
+def durees_appuis(tenue, segments):
+    """Longueur de chaque appui, en images. Un appui coupé par une pause en fait deux."""
+    s = np.concatenate([[-1], np.asarray(segments), [-1]])
+    t = np.concatenate([[False], tenue, [False]])
+    coupe = s[1:] != s[:-1]
+    debuts = np.flatnonzero(t[1:] & (~t[:-1] | coupe))
+    fins = np.flatnonzero(t[:-1] & (~t[1:] | coupe))
+    return fins - debuts
+
+
 def essais_remplaces(images, touches, humain):
     """Repère les essais que le joueur a refaits autrement pendant une correction.
 
@@ -223,6 +235,7 @@ def charger_exemples(jeu):
                                    "manette réglée dans « Ma manette ».")
 
     images, touches, piles, controle, poids, lues, souris, blocs = [], [], [], [], [], [], [], []
+    appuis = {nom: [] for nom in noms}
     noms_infos = infos.noms_utiles(jeu)
     ecartees = 0
     base = 0
@@ -239,6 +252,8 @@ def charger_exemples(jeu):
         # Une vieille session peut ignorer des touches suivies depuis.
         y = np.stack([d["touches"][:, colonnes.index(nom)] if nom in colonnes else np.zeros(n, np.uint8)
                       for nom in noms], axis=1)
+        for j, nom in enumerate(noms):
+            appuis[nom].extend(durees_appuis((y[:, j] > 0) & d["humain"], d["segments"]).tolist())
         souris.append(d["souris"])
         c = (np.arange(n) // BLOC) % UN_BLOC_SUR == UN_BLOC_SUR // 2
         p = indices_pile(d["segments"])
@@ -257,12 +272,13 @@ def charger_exemples(jeu):
     return SimpleNamespace(
         noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),
         controle=np.concatenate(controle), poids=np.concatenate(poids), ecartees=ecartees,
-        noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris), blocs=np.concatenate(blocs))
+        noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris), blocs=np.concatenate(blocs),
+        tenues={nom: int(max(a)) for nom, a in appuis.items() if len(a) >= ASSEZ_APPUIS})
 
 
 class Cerveau:
     def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=(),
-                 visee=None, precision=None, rythmes=None, retard=0, notes=None, tetes=None):
+                 visee=None, precision=None, rythmes=None, retard=0, notes=None, tetes=None, tenues=None):
         self.noms, self.net, self.seuils = noms, net.to(APPAREIL).eval(), seuils
         self.fidelite, self.images_vues = fidelite, images_vues
         self.noms_infos, self.maxis = list(noms_infos), list(maxis)
@@ -274,6 +290,8 @@ class Cerveau:
         self.retard = retard        # temps de réaction du joueur, en images : le robot, lui, n'attend pas
         self.notes = notes or {}    # {touche: (note de 0 à 1 ou None, appuis montrés)}
         self.tetes = tetes          # sorties pour tous les retards, utiles seulement pour reprendre l'entraînement
+        # Le plus long appui du joueur sur chaque touche, en images. Garder le saut enfoncé, c'est ne plus jamais sauter.
+        self.tenues = tenues or {}
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
@@ -286,6 +304,7 @@ class Cerveau:
     def oublier(self):
         """À appeler quand la partie reprend ailleurs : l'ancienne cible ne compte plus."""
         self.chaleur, self.cible, self.clics = None, None, set()
+        self.tenu, self.pause = {}, {}
 
     @staticmethod
     def chemin(jeu) -> Path:
@@ -320,7 +339,7 @@ class Cerveau:
             visee.load_state_dict(d["visee"])
         return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"],
                    noms_infos, d.get("maxis", []), visee, d.get("precision"),
-                   d.get("rythmes"), d.get("retard", 0), d.get("notes"), d.get("tetes"))
+                   d.get("rythmes"), d.get("retard", 0), d.get("notes"), d.get("tetes"), d.get("tenues"))
 
     def sauver(self, jeu, autre=False):
         f = self.chemin_autre(jeu) if autre else self.chemin(jeu)
@@ -329,7 +348,8 @@ class Cerveau:
                     "fidelite": self.fidelite, "images_vues": self.images_vues,
                     "noms_infos": self.noms_infos, "maxis": self.maxis,
                     "visee": self.visee.state_dict() if self.visee else None, "precision": self.precision,
-                    "rythmes": self.rythmes, "retard": self.retard, "notes": self.notes, "tetes": self.tetes}, tmp)
+                    "rythmes": self.rythmes, "retard": self.retard, "notes": self.notes, "tetes": self.tetes,
+                    "tenues": self.tenues}, tmp)
         tmp.replace(f)
 
     @torch.inference_mode()
@@ -365,7 +385,22 @@ class Cerveau:
         for a, b in OPPOSEES:
             if a in choix and b in choix:
                 choix.discard(a if marge[a] < marge[b] else b)
+        choix = self._relacher(choix)
         return choix, float(np.abs(2 * p - 1).mean()), self._suivre(pile, choix & CLICS) if self.visee else None
+
+    def _relacher(self, choix):
+        """Relâche un instant les touches tenues plus longtemps que le joueur ne l'a jamais fait."""
+        garde = set()
+        for n in choix:
+            if self.pause.get(n, 0) > 0:
+                self.pause[n] -= 1
+            elif self.tenu.get(n, 0) >= self.tenues.get(n, math.inf):
+                self.pause[n] = RELACHER - 1
+            else:
+                garde.add(n)
+        self.tenu = {n: self.tenu.get(n, 0) + 1 for n in garde}
+        self.pause = {n: v for n, v in self.pause.items() if v > 0 and n in choix}
+        return garde
 
     @torch.inference_mode()
     def _suivre(self, pile, clics):
@@ -511,7 +546,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     memes = np.stack([(np.minimum(np.arange(n) + d, n - 1) == np.arange(n) + d) & (np.roll(ex.blocs, -d) == ex.blocs) for d in range(RETARDS)], axis=1)
     suite = np.arange(n)[:, None] + np.maximum.accumulate(memes * np.arange(RETARDS), axis=1)
     maxis = [float(np.percentile(c[np.isfinite(c)], 98)) if np.isfinite(c).any() else 1.0 for c in lues.T]
-    cerveau = Cerveau(noms, reseau(k, len(noms_infos)), np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis,
+    cerveau = Cerveau(noms, reseau(k, len(noms_infos)), np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis, tenues=ex.tenues,
                       images_vues=sum(s["images_humaines"] for s in sessions.lister(jeu)))
 
     # La souris ne s'apprend que si le joueur s'en est vraiment servi.
