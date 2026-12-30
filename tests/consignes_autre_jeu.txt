@@ -8,7 +8,7 @@ si énergie passe sous 20%, arrête de courir|?
 si mon énergie est sous 20, ne cours pas|?
 si l'énergie dépasse 80, cours|?
 si energie < 20 recule|si reculer < 20
-si l'énergie est basse, recule|?
+si l'énergie est basse, recule|si reculer < 30
 quand j'ai plus de 100 argent, appuie sur B|si B > 100
 si mon argent dépasse 1000, appuie sur B|si B > 1000
 si argent = 0, arrête-toi|si arreter = 0
@@ -44,11 +44,11 @@ arrête de trembler|?
 vise mieux|?
 va vers le haut|?
 appuie sur Z tout le temps|repeter Z
-appuie sur Z et D tout le temps|?
-reste appuyé sur Z|?
-maintiens clic gauche|?
+appuie sur Z et D tout le temps|repeter Z;repeter D
+reste appuyé sur Z|tenir Z
+maintiens clic gauche|tenir CLIC_G
 clique 5 fois par seconde|repeter CLIC_G 0.2
 double clique|?
-maj clic gauche toutes les 10 secondes|?
-appuie sur maj + E toutes les 10 secondes|?
-appuie sur ctrl+A de temps en temps|?
+maj clic gauche toutes les 10 secondes|repeter MAJ+CLIC_G 10
+appuie sur maj + E toutes les 10 secondes|repeter MAJ+E 10
+appuie sur ctrl+A de temps en temps|repeter CTRL+A 10

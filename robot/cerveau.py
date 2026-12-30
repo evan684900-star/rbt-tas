@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from . import infos, progression, sessions
+from .raisons import MARCHE
 from .touches import CLICS, OPPOSEES
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
@@ -60,6 +61,7 @@ class Reseau(nn.Sequential):
 
 
 reseau = Reseau
+SUR = 0.75          # perdu, le robot ne presse une touche d'action que s'il en est sûr à ce point
 SORTIE = ("10.weight", "10.bias")       # la dernière couche : une sortie par touche
 NB_TRAITS = 5
 FIGER = 0.4         # part des exemples d'entraînement montrés sans historique
@@ -374,12 +376,18 @@ class Cerveau:
         """Où le joueur mettrait le curseur : (N, 2) en fractions de la fenêtre."""
         return lire_visee(self.visee(torch.from_numpy(piles).to(APPAREIL).float() / 255)).cpu().numpy()
 
-    def decider(self, pile, lues=None):
-        """Renvoie (touches à tenir, certitude 0..1, position du curseur ou None) pour les 4 dernières images et les infos {nom: valeur}."""
+    def decider(self, pile, lues=None, prudent=False):
+        """Renvoie (touches à tenir, certitude 0..1, position du curseur ou None) pour les 4 dernières images et les infos {nom: valeur}.
+
+        prudent : devant un écran inconnu, il se déplace comme d'habitude mais n'invente pas d'actions.
+        """
         valeurs = [np.nan if (lues or {}).get(n) is None else lues[n] for n in self.noms_infos]
         p = self.probabilites(pile[None], np.array([valeurs], np.float32))[0]
-        choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= s}
+        choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= (max(s, SUR) if prudent and n not in MARCHE else s)}
         for n, (duree, equilibre) in self.rythmes.items():
+            if prudent and self.reste.get(n, 0) <= 0:
+                choix.discard(n)
+                continue
             v = float(p[self.noms.index(n)])
             v = min(v / (v + equilibre * (1 - v)), 0.95)  # vraie fréquence, sans l'équilibrage de l'entraînement
             self.elan[n] = self.elan.get(n, 0.5) + v / (1 - v) / duree

@@ -48,14 +48,21 @@ def lire_texte(image):
     return "".join(PERMIS[c - 1] for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1]))
 
 
-def lire_mots(image):
-    """Texte court lu sur un morceau d'image, lettres comprises."""
+def lire_ligne(image):
+    """(texte, confiance de 0 à 1) lus sur un morceau d'image qui contient une seule ligne."""
     s, entree, _, signes, _ = _modele()
     largeur = int(np.clip(round(image.width * HAUTEUR / image.height), 16, 960))
     a = np.asarray(image.convert("RGB").resize((largeur, HAUTEUR), Image.Resampling.BICUBIC), np.float32)
     a = np.pad(a[..., ::-1] / 127.5 - 1, ((0, 0), (0, max(0, LARGEUR_MINI - largeur)), (0, 0)))
-    choix = s.run(None, {entree: a.transpose(2, 0, 1)[None]})[0][0].argmax(axis=1)
-    return "".join(signes[c] for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1]))
+    p = s.run(None, {entree: a.transpose(2, 0, 1)[None]})[0][0]
+    choix = p.argmax(axis=1)
+    gardes = [i for i, c in enumerate(choix) if c and (i == 0 or c != choix[i - 1])]
+    return "".join(signes[choix[i]] for i in gardes), float(p.max(axis=1)[gardes].mean()) if gardes else 0.0
+
+
+def lire_mots(image):
+    """Texte court lu sur un morceau d'image, lettres comprises."""
+    return lire_ligne(image)[0]
 
 
 def valeur(texte):

@@ -122,6 +122,15 @@ Pour l'aider, entoure ta vie et tes munitions avec **Montrer des infos à l'écr
 à l'écran, il ne peut pas la deviner. Il lui faut au moins 6 exemples du même geste. Il trouve des liens nets, il ne lit pas
 dans tes pensées : « j'explore pour trouver la sortie » reste hors de sa portée.
 
+### Quand il ne connaît pas
+
+Le robot n'a pas de base de données sur les jeux : il ne connaît que ce que tu lui as montré. Il compare donc chaque écran avec ceux
+de tes parties. S'il n'a jamais rien vu qui y ressemble, il écrit « Tu ne m'as jamais montré ça » et évite les actions dont il
+n'est pas sûr, tout en continuant à avancer. Le message de fin dit combien de temps il était perdu.
+
+Pour l'aider, ouvre **Analyses**, **Revoir cette partie**, puis **Où il était perdu**. Tu vois les endroits à lui montrer.
+Il compare l'allure générale de l'écran : un petit ennemi nouveau dans un décor connu ne se remarque pas.
+
 ### Lui écrire des consignes
 
 Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre tout de suite ce que le robot a compris.
@@ -133,6 +142,25 @@ Clique sur **Mes consignes** et écris une consigne par ligne. L'appli montre to
 
 **Avec le nom des actions.** Pour Nétherion, le robot les connaît déjà : `attaque sans arrêt`, `soigne-toi quand tu es blessé`,
 `n'utilise jamais la griffe`. Pour un autre jeu, apprends-lui tes mots : `recharger = R`, puis `recharge toutes les 20 secondes`.
+
+**Plusieurs choses à la fois.** `si ma vie passe sous 30 et munitions = 0, appuie sur R`, `quand je prends un coup, saute 3 fois`,
+`quand je prends un coup, va à gauche pendant 2 secondes`, `si je suis bloqué, saute`, `maj clic gauche toutes les 5 secondes`,
+`si je suis bloqué depuis 5 secondes, saute`, `va à gauche pendant 2 secondes toutes les 20 secondes`
+
+**Avec ce qui est écrit dans le jeu.** Mets le texte du jeu entre guillemets :
+
+- `quand tu vois "Game Over", appuie sur Entrée`
+- `quand tu vois "Rejouer", clique dessus`
+- `quand tu vois "Zone dangereuse", va à gauche`
+- `quand "Chargement" est affiché, ne touche à rien`
+- `quand tu vois "Fin", attends 2 secondes puis appuie sur Entrée`
+- `fais ce que le jeu te dit` : il obéit aux messages comme « Appuie sur E pour parler »
+
+Il lit l'écran une à deux fois par seconde : un texte affiché moins d'une seconde peut lui échapper, et les polices très décorées
+aussi. Il lit l'alphabet latin, pas le japonais ni le russe.
+
+**Lire l'écran du jeu.** Ce bouton, dans la même fenêtre, montre ce que le robot arrive à lire en ce moment. Si le menu des touches
+de ton jeu est ouvert, il ajoute les touches trouvées à tes consignes : vérifie-les avant d'enregistrer.
 
 Les conditions marchent avec les infos que tu lui as montrées à l'écran. Une barre se compte en pour cent.
 Pour une barre de vie, 100 % est la plus grande vie que le robot a vue : la première fois, commence avec ta vie pleine. Il suit ces

@@ -61,7 +61,7 @@ joue une heure|duree 3600
 ne joue pas plus de 10 minutes|duree 600
 appuie sur A toutes les 5 secondes parce que ça révèle les murs|repeter A 5
 n'attaque pas car sinon tu meurs|interdire J
-attaque comme un malade|?
+attaque comme un malade|repeter J
 fais attention aux monstres|?
 sois prudent|?
 va chercher le coffre|?
@@ -100,13 +100,13 @@ attaque uniquement quand ma vie est pleine|si seulement J > 90
 ne saute pas sauf si je prends un coup|si que ESPACE coup
 si ma vie n'est pas pleine, soigne-toi|si E < 90
 si je ne suis pas blessé, attaque|si J > 60
-si je prends pas de coup, attaque|?
+si je prends pas de coup, attaque|si J calme
 tant que ma vie est au dessus de 50, attaque|si J > 50
-si ma vie passe sous 30 et munitions = 0, recule|?
-si ma vie passe sous 30 ou que je prends un coup, recule|?
-quand je prends un coup et que ma vie est basse, soigne-toi|?
-attaque et saute tout le temps|?
-recule et saute si ma vie passe sous 30|?
+si ma vie passe sous 30 et munitions = 0, recule|si reculer < 30 & = 0
+si ma vie passe sous 30 ou que je prends un coup, recule|si reculer < 30;si reculer coup
+quand je prends un coup et que ma vie est basse, soigne-toi|si E coup & < 30
+attaque et saute tout le temps|repeter J;repeter ESPACE
+recule et saute si ma vie passe sous 30|si reculer < 30;si ESPACE < 30
 si ma vie passe sous 30, recule et saute|si reculer < 30;si ESPACE < 30
 s'il me reste moins de 20% de vie, fuis|si reculer < 20
 si ma vie n'est pas sous 30, attaque|si J > 30
@@ -117,7 +117,7 @@ n'attaque pas si je ne suis pas blessé|si interdire J > 60
 attaque. saute de temps en temps|?;repeter ESPACE 10
 ne saute jamais. attaque sans arrêt|interdire ESPACE;repeter J
 si munitions = 0, appuie sur R, sinon attaque|si R = 0;?
-quand je prends un coup, esquive, sinon attaque|si L coup;?
+quand je prends un coup, esquive, sinon attaque|si L coup;si J calme
 ne saute pas sinon tu meurs|interdire ESPACE
 n'attaque que si ma vie dépasse 50|si que J > 50
 soigne-toi seulement quand je suis blessé|si seulement E < 60
@@ -153,7 +153,7 @@ quand il me reste plus que 20% de vie, soigne toi|si E < 20
 quand il me reste que 30 de vie soigne toi|si E < 30
 si j'ai moins de la moitié de ma vie soigne toi|si E < 50
 des que ma vie est en dessous de 35 recule|si reculer < 35
-si ma vie tombe sous 15% casse toi|?
+si ma vie tombe sous 15% casse toi|si reculer < 15
 si ma vie tombe en dessous de 15% fuis vite|si reculer < 15
 quand je vais mourir arrête toi|si arreter < 20
 soigne moi quand je suis blessé|si E < 60
@@ -164,13 +164,13 @@ si on me touche saute|si ESPACE coup
 qd jme fais toucher esquive|si L coup
 quand je perds des pv, esquive|si L coup
 quand je me prends un coup dans la tronche, pare|si F coup
-apres un coup, esquive|?
+apres un coup, esquive|si L coup
 si jamais je me fais frapper, esquive direct|si L coup
 quand ma vie baisse, recule|si reculer coup
-quand ma vie est entre 20 et 40, recule|?
+quand ma vie est entre 20 et 40, recule|si reculer > 20 & < 40
 si ma vie est à 100%, attaque|si J = 100
 si ma vie passe de 50 à 30, recule|?
-si j'ai plus de munitions, recharge avec R|?
+si j'ai plus de munitions, recharge avec R|si R = 0
 si munitions est à zéro, appuie sur R|si R = 0
 s'il me reste moins de 5 munitions, n'attaque pas|si interdire J < 5
 quand munitions > 10, attaque|si J > 10
@@ -236,30 +236,30 @@ le mot bombe c'est G|definir G
 bon alors tu vas attaquer toutes les deux secondes ok|repeter J 2
 essaie d'esquiver toutes les 3 secondes|repeter L 3
 pense à te soigner toutes les minutes|repeter E 60
-faut spam la touche J|?
-spam J|?
+faut spam la touche J|repeter J
+spam J|repeter J
 maintiens MAJ tout le temps|tenir MAJ
-reste appuyé sur maj|?
+reste appuyé sur maj|tenir MAJ
 garde la touche ctrl enfoncée tout le temps|tenir CTRL
 saute à chaque fois que je prends un coup|si ESPACE coup
 dès qu'on me frappe tu esquives|si L coup
-dès que je me fais défoncer, recule|?
+dès que je me fais défoncer, recule|si reculer coup
 si je suis à moins de 20% de vie tu te soignes|si E < 20
 si je suis à 30% de vie, soigne-toi|si E = 30
-en dessous de 30% de vie tu recules|?
-à 20% de vie, soigne-toi|?
+en dessous de 30% de vie tu recules|si reculer < 30
+à 20% de vie, soigne-toi|si E < 20
 quand ma barre de vie est sous 40 soigne-toi|si E < 40
 quand la vie est inférieure à 40, recule|si reculer < 40
 quand la vie est supérieure à 70, attaque|si J > 70
-vie < 30 => recule|?
+vie < 30 => recule|si reculer < 30
 si vie < 30 recule|si reculer < 30
 si vie<30, recule|si reculer < 30
 si vie>70 attaque|si J > 70
 si vie=100 attaque|si J = 100
 recule si vie < 30|si reculer < 30
-si ma vie est presque vide, recule|?
-si ma vie est dans le rouge, soigne-toi|?
-si je vais bien, attaque|?
+si ma vie est presque vide, recule|si reculer < 25
+si ma vie est dans le rouge, soigne-toi|si E < 25
+si je vais bien, attaque|si J > 70
 ne recule jamais|?
 recule|?
 recule tout le temps|?
@@ -268,11 +268,11 @@ si je prends un coup ne recule pas|?
 si je suis blessé ne t'arrête pas|?
 si ma vie passe sous 30, ne soigne pas|si interdire E < 30
 si ma vie passe sous 30, arrête d'attaquer|si interdire J < 30
-si ma vie passe sous 30 arrête d'attaquer et recule|?
+si ma vie passe sous 30 arrête d'attaquer et recule|si interdire J < 30;si reculer < 30
 si ma vie passe sous 30, arrête de bouger|si immobile < 30
 quand ma vie est basse, évite de sauter|si interdire ESPACE < 30
 si je suis blessé évite d'attaquer|si interdire J < 60
-quand je prends un coup, attends|?
+quand je prends un coup, attends|si attendre coup
 quand je prends un coup, va à droite|si aller1 coup
 quand je prends un coup, va à droite et esquive|si aller1 coup;si L coup
 quand je prends un coup, esquive puis attaque|si L coup;si J coup
@@ -281,7 +281,7 @@ n'attaque jamais sauf si ma vie est pleine|si que J > 90
 ne soigne pas sauf si ma vie passe sous 40|si que E < 40
 esquive seulement quand je prends un coup|si seulement L coup
 soigne-toi uniquement si ma vie passe sous 25%|si seulement E < 25
-à moins que ma vie soit basse, attaque|?
+à moins que ma vie soit basse, attaque|si J > 30
 attaque tant que ma vie n'est pas basse|si J > 30
 tant que je ne suis pas blessé, attaque|si J > 60
 si ma vie n'est pas au-dessus de 50, recule|si reculer < 50
@@ -298,16 +298,16 @@ attaque toutes les 999999 secondes|repeter J 999999
 si munitions < -5, attaque|si J < -5
 utilise suspens toutes les 12 sec|repeter X 12
 utilise la vision quand je suis blessé|si A < 60
-utilise l'onde et la griffe toutes les 10 secondes|?
+utilise l'onde et la griffe toutes les 10 secondes|repeter R 10;repeter C 10
 interagis pas|interdire E
 parle pas aux gens|interdire E
 parle avec les personnages|?
 cours pas trop vite|?
 cours si ma vie est basse|si MAJ < 30
 saute 3 fois|?
-saute deux fois quand je prends un coup|?
+saute deux fois quand je prends un coup|si ESPACE x2 coup
 double saut|?
-fais un double saut toutes les 5 secondes|?
+fais un double saut toutes les 5 secondes|repeter ESPACE x2 5
 attaque vers la droite|?
 esquive vers la gauche|?
 va à droite toutes les 5 secondes|?
@@ -335,7 +335,7 @@ declenche la vision toutes les 40 sec stp|repeter A 40
 parle de temps en temps|repeter E 10
 interagis toutes les 10s|repeter E 10
 quand je suis à 10% de vie arrête toi|si arreter = 10
-sous 30 de vie, soigne-toi|?
+sous 30 de vie, soigne-toi|si E < 30
 quand ma vie arrive à 25, soigne toi|si E = 25
 quand ma vie sera sous 25 soigne toi|si E < 25
 si ma vie atteint 20, recule|?
@@ -343,34 +343,34 @@ si jsuis blessé, soigne toi|si E < 60
 si chui presque mort fuis|si reculer < 20
 quand jprends un coup esquive|si L coup
 si jperds de la vie, recule|si reculer coup
-si je prends cher, recule|?
+si je prends cher, recule|si reculer coup
 quand un ennemi me touche, recule|si reculer coup
 quand un piège me touche, saute|si ESPACE coup
 quand je touche un ennemi, recule|?
 quand je tape un monstre, esquive|?
-quand j'attaque, saute|?
-quand tu attaques, ne bouge pas|?
-quand je frappe, esquive|?
+quand j'attaque, saute|si ESPACE geste [J]
+quand tu attaques, ne bouge pas|si immobile geste [J]
+quand je frappe, esquive|si L geste [J]
 si je touche le mur, saute|?
-si je suis bloqué, saute|?
-si tu es coincé, recule|?
-si t'avances plus, saute|?
+si je suis bloqué, saute|si ESPACE bloque
+si tu es coincé, recule|si reculer bloque
+si t'avances plus, saute|si ESPACE bloque
 quand je tombe, saute|?
-si je meurs, arrête-toi|?
-si je suis mort, arrête-toi|?
+si je meurs, arrête-toi|si arreter < 2
+si je suis mort, arrête-toi|si arreter < 2
 quand j'ai pris un coup, esquive|si L coup
 si j'ai pris des dégâts soigne-toi|si E coup
-quand ma vie descend, esquive|?
+quand ma vie descend, esquive|si L coup
 quand ma vie remonte, attaque|?
 si ma vie n'a pas bougé, attaque|?
-quand ma vie est ok, attaque|?
+quand ma vie est ok, attaque|si J > 70
 si ma vie passe sous 30 secondes, recule|?
 si ma vie passe sous trente, recule|si reculer < 30
 si ma vie passe sous la moitié, soigne-toi|si E < 50
-si ma vie passe sous le quart, soigne-toi|?
-si ma vie passe sous 1/3, soigne-toi|?
+si ma vie passe sous le quart, soigne-toi|si E < 25
+si ma vie passe sous 1/3, soigne-toi|si E < 33
 si j'ai perdu la moitié de ma vie, soigne-toi|si E < 50
-si j'ai perdu 30% de ma vie, soigne-toi|?
+si j'ai perdu 30% de ma vie, soigne-toi|si E < 70
 n'attaque pas quand je prends un coup|si interdire J coup
 n'attaque pas quand ma vie est sous 20|si interdire J < 20
 ne va pas à gauche quand ma vie est sous 20|si interdire-1 < 20
@@ -416,7 +416,7 @@ appuie sur Tab puis E toutes les minutes|?
 appuie en même temps sur J et L|?
 appuie sur 1 toutes les 10 secondes|repeter 1 10
 appuie sur la touche 5 de temps en temps|repeter 5 10
-appuie sur J et K tout le temps|?
+appuie sur J et K tout le temps|repeter J;repeter K
 j toutes les 2 secondes|repeter J 2
 jamais j|interdire J
 pas j|interdire J
@@ -425,7 +425,7 @@ attaquer = J K|?
 attaquer = |?
 = J|?
 si = J|?
-mec attaque h24|?
+mec attaque h24|repeter J
 faut que tu sautes toutes les 7 secondes|repeter ESPACE 7
 je veux que tu te soignes si ma vie passe sous 45|si E < 45
 tu peux te soigner quand ma vie est basse|si E < 30
@@ -439,7 +439,7 @@ la griffe toutes les 9 secondes|repeter C 9
 la griffe quand ma vie est pleine|si C > 90
 griffe interdite si ma vie est basse|si interdire C < 30
 onde si ma vie est basse|si R < 30
-appuie sur haut toutes les 4 secondes|?
+appuie sur haut toutes les 4 secondes|repeter HAUT 4
 touche espace toutes les 3 secondes|repeter ESPACE 3
 barre espace interdite|interdire ESPACE
 clic droit interdit|interdire CLIC_D
@@ -451,50 +451,50 @@ ne tire pas si munitions = 0|si interdire CLIC_G = 0
 ne tire que si munitions > 5|si que CLIC_G > 5
 si munitions est sous 3 recharge|?
 quand mes munitions passent sous 3, appuie sur R|si R < 3
-si j'ai 0 munitions, appuie sur R|?
+si j'ai 0 munitions, appuie sur R|si R = 0
 quand munitions vaut 0, va à gauche|si aller-1 = 0
-quand munitions baisse, attaque|?
+quand munitions baisse, attaque|si J coup
 si je perds des munitions, attaque|?
 quand je prends des munitions, attaque|?
-si ma vie passe sous 30 ne fais rien|?
+si ma vie passe sous 30 ne fais rien|si attendre < 30
 si ma vie passe sous 30, change de direction|?
 si ma vie passe sous 30, demi-tour|si reculer < 30
-si ma vie passe sous 30, casse-toi|?
+si ma vie passe sous 30, casse-toi|si reculer < 30
 si ma vie passe sous 30, soigne-toi sauf si je prends un coup|?
 si ma vie passe sous 30, sauf la nuit, recule|?
-si ma vie passe sous 30 et que je suis touché, recule|?
+si ma vie passe sous 30 et que je suis touché, recule|si reculer < 30 & coup
 quand ma vie passe de 100 à 0, arrête-toi|?
 quand ma vie passe en dessous de 30%, soigne-toi vite fait|si E < 30
-si ma vie est en dessous ou égale à 30, soigne-toi|?
+si ma vie est en dessous ou égale à 30, soigne-toi|si E < 30
 si ma vie est différente de 100, soigne-toi|?
-si ma vie est bientôt vide, soigne-toi|?
-si ma vie est presque pleine, attaque|?
+si ma vie est bientôt vide, soigne-toi|si E < 25
+si ma vie est presque pleine, attaque|si J > 70
 si ma vie est pas loin de 0, recule|?
 quand la barre de vie est à moitié vide, soigne-toi|si E < 50
 quand ma vie est à la moitié, soigne-toi|si E < 50
 quand je suis en pleine forme, attaque|si J > 90
 quand je ne suis pas en pleine forme, soigne-toi|si E < 90
-quand je suis full vie, attaque|?
-quand je suis low, soigne-toi|?
-quand je suis mal en point, recule|?
-si on ne me touche pas, attaque|?
-si personne me touche, attaque|?
-si on me touche pas, avance à droite|?
+quand je suis full vie, attaque|si J > 90
+quand je suis low, soigne-toi|si E < 25
+quand je suis mal en point, recule|si reculer < 25
+si on ne me touche pas, attaque|si J calme
+si personne me touche, attaque|si J calme
+si on me touche pas, avance à droite|si aller1 calme
 quand on me touche deux fois, recule|?
 quand on me touche, ne saute surtout pas|si interdire ESPACE coup
 quand on me touche, arrête tout|si arreter coup
 quand on me touche, arrête de sauter|si interdire ESPACE coup
-quand on me touche plus, attaque|?
+quand on me touche plus, attaque|si J calme
 quand on me soigne, attaque|?
 joue 10 minutes et arrête-toi|duree 600
 joue 10 minutes puis fais une pause|?
 arrête à 18h|?
 arrête-toi quand j'ai fini le niveau|?
-arrête-toi quand je meurs|?
-arrête-toi si ma vie est vide|?
-attaque à fond|?
+arrête-toi quand je meurs|si arreter < 2
+arrête-toi si ma vie est vide|si arreter < 2
+attaque à fond|repeter J
 attaque vite|?
-spamme l'attaque|?
+spamme l'attaque|repeter J
 fais que sauter|?
 fais que des sauts|?
 ne fais que sauter|?
@@ -509,7 +509,7 @@ touche à tout|?
 appuie sur toutes les touches|?
 appuie sur les flèches|?
 n'appuie pas sur les flèches|?
-appuie sur J quand t'appuies sur K|?
+appuie sur J quand t'appuies sur K|si J geste [K]
 appuie sur J après K|?
 va plus à droite|?
 va un peu à droite|?
@@ -517,9 +517,9 @@ va plutôt à droite|aller1
 ne reste pas à gauche|interdire-1
 ne reste pas immobile|?
 bouge tout le temps|?
-ne bouge pas|?
-ne bouge jamais|?
-reste sur place|?
+ne bouge pas|immobile
+ne bouge jamais|immobile
+reste sur place|immobile
 avance|?
 si ma vie passe sous 30, recule parce que sinon je perds|si reculer < 30
 si ma vie passe sous 30, recule sinon tu meurs|si reculer < 30
@@ -548,7 +548,7 @@ appuie sur R chaque seconde|repeter R 1
 appuie 10 fois par minute sur R|repeter R 6
 joue 1h|duree 3600
 arrête toi au bout de 1h30|?
-quand ma vie est entre 30 et 50 soigne toi|?
+quand ma vie est entre 30 et 50 soigne toi|si E > 30 & < 50
 si ma vie passe sous 30 ou 40, recule|?
 quand j'ai plus de 50% de vie, n'esquive pas|si interdire L > 50
 si j'ai 100% de vie, attaque|?
@@ -591,8 +591,8 @@ blessé = soigne-toi|?
 si blessé, soigne-toi|si E < 60
 si presque mort, fuis|si reculer < 20
 si vie basse, soigne-toi|si E < 30
-vie basse : soigne-toi|?
-si touché, esquive|?
+vie basse : soigne-toi|si E < 30
+si touché, esquive|si L coup
 si je me prends un truc dans la gueule, esquive|?
 si je prends 2 coups, recule|?
 si je prends trop de coups, recule|?
@@ -601,17 +601,17 @@ si je perds plus de 20 de vie, recule|?
 si je perds 20% de vie, recule|?
 si je gagne de la vie, attaque|?
 s'il ne me reste plus que 15% de vie, arrête-toi|si arreter < 15
-s'il me reste 15% de vie, arrête-toi|?
+s'il me reste 15% de vie, arrête-toi|si arreter < 15
 si ma vie est au max, attaque|si J > 90
 si ma vie n'est pas au max, soigne-toi|si E < 90
-si ma vie est supérieure ou égale à 80, attaque|?
+si ma vie est supérieure ou égale à 80, attaque|si J > 80
 si ma vie >= 80, attaque|si J > 80
 si 30 < ma vie, attaque|?
 si ma vie est environ à 30, recule|?
-si ma vie est vraiment basse, recule|?
-si ma vie est trop basse, recule|?
+si ma vie est vraiment basse, recule|si reculer < 30
+si ma vie est trop basse, recule|si reculer < 30
 si ma vie devient basse, recule|si reculer < 30
-si ma vie est faible, recule|?
+si ma vie est faible, recule|si reculer < 30
 si je suis faible, recule|?
 si je suis en danger, recule|?
 si je suis en vie, attaque|?
@@ -625,7 +625,7 @@ dashe quand on me tape|si L coup
 esquive vers l'arrière quand on me tape|?
 recule quand on me tape|si reculer coup
 recule un peu quand on me tape|?
-recule pendant 3 secondes quand on me tape|?
+recule pendant 3 secondes quand on me tape|si reculer 3s coup
 attaque deux fois puis esquive|?
 alterne attaque et esquive|?
 attaque une fois sur deux|?
@@ -645,7 +645,7 @@ ce serait bien que tu sautes de temps en temps|repeter ESPACE 10
 c'est nul de sauter|?
 sauter c'est nul|?
 saute pas stp ça m'énerve|interdire ESPACE
-si tu sautes, attaque|?
+si tu sautes, attaque|si J geste [ESPACE]
 avant de sauter, attaque|?
 après avoir sauté, attaque|?
 en sautant, attaque|?
@@ -680,22 +680,22 @@ arete d'attaquer|interdire J
 aretes toi si ma vie passe sous 10|si arreter < 10
 arrete toi quand ta 10% de vie|?
 va tjr a droite|aller1
-va tjrs a droite et saute souvent|?
+va tjrs a droite et saute souvent|aller1;repeter ESPACE 3
 reste pas immobile|?
 fait demi tour si ta peu de vie|si reculer < 30
 sa vie est basse recule|?
 utilise les 4 pouvoirs|?
-utilise la griffe et l'onde quand je suis presque mort|?
+utilise la griffe et l'onde quand je suis presque mort|si C < 20;si R < 20
 quand je suis presque mort, utilise la griffe et l'onde|si C < 20;si R < 20
 quand on me tape, pare et attaque|si F coup;si J coup
 si ma vie passe sous 50, soigne-toi. si elle passe sous 20, fuis|si E < 50;?
-attaque sans arrêt mais ne saute pas|?
-ne saute pas mais attaque sans arrêt|?
-attaque sans arrêt sauf quand ma vie est basse|si interdire J < 30
+attaque sans arrêt mais ne saute pas|repeter J;interdire ESPACE
+ne saute pas mais attaque sans arrêt|interdire ESPACE;repeter J
+attaque sans arrêt sauf quand ma vie est basse|si J > 30 /0.5
 attaque sans arrêt si ma vie est pleine|si J > 90 /0.5
 joue 5 minutes sans sauter|?
 va à droite sans attaquer|?
-va à droite sans t'arrêter|?
+va à droite sans t'arrêter|aller1
 saute sans attaquer toutes les 3 secondes|?
 tu peux frapper toutes les 2 sec stp|repeter J 2
 si t'es blesser soigne toi|si E < 60
@@ -714,17 +714,386 @@ marche ne cours pas|interdire MAJ
 parle à tout le monde|?
 appuie sur E pour parler|?
 appuie sur E quand la touche E s'affiche|?
-clique sur le bouton jouer|?
-appuie sur entrée si ça bloque|?
-appuie sur entrée toutes les 20 secondes si ça bloque|?
+clique sur le bouton jouer|si cliquer [jouer] texte [jouer]
+appuie sur entrée si ça bloque|si ENTREE bloque
+appuie sur entrée toutes les 20 secondes si ça bloque|si ENTREE bloque /20
 esquive toutes les 5 secondes si ma vie est basse|si L < 30 /5
 si ma vie passe sous 30, esquive toutes les 5 secondes|si L < 30 /5
 attaque tout le temps si ma vie dépasse 50|si J > 50 /0.5
-fais rien si ma vie est basse|?
+fais rien si ma vie est basse|si attendre < 30
 fais une pause toutes les 5 minutes|?
 arrête après 3 morts|?
 recommence quand tu meurs|?
-quand tu meurs, appuie sur entrée|?
+quand tu meurs, appuie sur entrée|si ENTREE < 2
 vision toutes les 12 secondes|repeter A 12
 parade quand on me frappe|?
 bloque quand on me frappe|?
+quand tu vois "Game Over", appuie sur Entrée|si ENTREE texte [Game Over]
+quand tu vois "Continuer", clique dessus|si cliquer [Continuer] texte [Continuer]
+si tu vois écrit game over, appuie sur entrée|si ENTREE texte [game over]
+si y a marqué game over appuie sur entrée|si ENTREE texte [game over]
+quand il y a écrit « Appuyez sur E » appuie sur E|si E texte [Appuyez sur E]
+appuie sur entrée quand tu vois "vous êtes mort"|si ENTREE texte [vous êtes mort]
+clique sur "Rejouer"|si cliquer [Rejouer] texte [Rejouer]
+clique sur "Rejouer" quand tu vois "Perdu"|si cliquer [Rejouer] texte [Perdu]
+quand le jeu dit "danger", recule|si reculer texte [danger]
+quand le jeu affiche victoire, arrête-toi|si arreter texte [victoire]
+arrête-toi quand tu vois "Fin de la partie, bravo"|si arreter texte [Fin de la partie, bravo]
+si tu vois "Boss" et que ma vie passe sous 30, recule|si reculer texte [Boss] & < 30
+si tu vois "Game Over" ou "Perdu", appuie sur Entrée|si ENTREE texte [Game Over];si ENTREE texte [Perdu]
+tant que tu vois "Chargement", ne bouge pas|si immobile texte [Chargement]
+quand "Boutique" s'affiche, appuie sur Tab|si TAB texte [Boutique]
+quand "Boutique" disparaît, appuie sur Tab|si TAB absent [Boutique]
+si tu ne vois plus "Pause", attaque|si J absent [Pause]
+n'attaque pas quand tu vois "Zone calme"|si interdire J texte [Zone calme]
+quand le message "Niveau terminé" apparaît, attends|si attendre texte [Niveau terminé]
+quand tu lis "Appuie sur une touche", appuie sur espace|si ESPACE texte [Appuie sur une touche]
+fais ce que le jeu te dit|obeir
+suis les instructions à l'écran|obeir
+appuie sur la touche demandée|obeir
+quand le jeu te demande d'appuyer sur une touche, fais-le|obeir
+ne fais pas ce que le jeu te dit|?
+clique dessus|?
+clique sur jouer|?
+quand tu vois "Rejouer" clique dessus et attaque|si cliquer [Rejouer] texte [Rejouer];si J texte [Rejouer]
+quand tu vois "OK", clique sur "OK"|si cliquer [OK] texte [OK]
+appuie sur "E" toutes les 5 secondes|repeter E 5
+appuie sur la touche "espace" souvent|repeter ESPACE 3
+"invoquer" = T|definir T
+le mot "bombe" c'est G|definir G
+quand tu vois "si tu meurs, recommence", appuie sur R|si R texte [si tu meurs, recommence]
+quand tu vois "Niveau 3", va à gauche|si aller-1 texte [Niveau 3]
+quand tu vois "Attaque !", esquive et saute|si L texte [Attaque !];si ESPACE texte [Attaque !]
+attaque sauf si tu vois "Ami"|si interdire J texte [Ami]
+attaque sauf quand je suis blessé|si interdire J < 60
+attaque sans arrêt sauf si ma vie est basse|si J > 30 /0.5
+si je suis blessé et que j'ai plus de munitions, recule|si reculer < 60 & = 0
+si je suis blessé ou si j'ai plus de munitions, recule|si reculer < 60;si reculer = 0
+quand ma vie est basse, recule pendant 2 secondes|si reculer 2s < 30
+quand je prends un coup, saute 3 fois|si ESPACE x3 coup
+maintiens F quand ma vie est basse|si F garde < 30
+reste appuyé sur Z|tenir Z
+quand je suis bloqué, saute deux fois|si ESPACE x2 bloque
+si t'es coincé va à gauche pendant 3 secondes|si aller-1 3s bloque
+attaque pendant 3 secondes toutes les 10 secondes|repeter J 3s 10
+attaque, esquive et saute tout le temps|repeter J;repeter L;repeter ESPACE
+n'utilise pas la griffe et l'onde|interdire C;interdire R
+n'attaque pas et ne saute pas|interdire J;interdire ESPACE
+attaque souvent mais ne saute jamais|repeter J 3;interdire ESPACE
+si munitions est sous 10 et ma vie dépasse 50, appuie sur R|si R < 10 & > 50
+si ma vie est entre 10 et 40, soigne-toi|si E > 10 & < 40
+si on m'attaque et que je suis blessé, fuis|si reculer coup & < 60
+quand j'attaque, saute deux fois|si ESPACE x2 geste [J]
+si ma vie est sous 30 et sous 50, recule|si reculer < 30 & < 50
+attaque seulement si ma vie est pleine ou si je prends un coup|?
+maintiens maj|tenir MAJ
+double saut quand je prends un coup|si ESPACE x2 coup
+n'attaque pas pendant 5 secondes quand je prends un coup|?
+si je suis blessé et que je vois "Potion", appuie sur H|si H < 60 & texte [Potion]
+des que tu vois marqué "Mission réussie" arrête toi|si arreter texte [Mission réussie]
+kan ya écrit "appuie sur F" appuie sur F|si F texte [appuie sur F]
+qd tu vois "tour suivant" clique dessus|si cliquer [tour suivant] texte [tour suivant]
+si l'écran affiche "Connexion perdue", arrête-toi|si arreter texte [Connexion perdue]
+quand t'as "Level Up" à l'écran, appuie sur Entrée|si ENTREE texte [Level Up]
+si tu lis Game Over, clique sur "Réessayer"|?
+quand c'est marqué recharger, appuie sur R|si R texte [recharger]
+quand le jeu écrit vague suivante, appuie sur G|si G texte [vague suivante]
+quand tu vois "Inventaire plein" et que t'es blessé, recule|si reculer texte [Inventaire plein] & < 60
+clique sur "Suivant" toutes les 5 secondes|si cliquer [Suivant] texte [Suivant] /5
+ne clique pas sur "Acheter"|?
+ne clique jamais sur "Quitter"|?
+quand tu vois "Quitter", ne clique pas|si interdire CLIC_G texte [Quitter]
+clique sur le bouton continuer quand il apparaît|si cliquer [continuer] texte [continuer]
+clique sur "Jouer", puis sur "Commencer"|?
+clique sur "Jouer" et attaque souvent|si cliquer [Jouer] texte [Jouer];repeter J 3
+appuie sur Entrée quand "Victoire" s'affiche|si ENTREE texte [Victoire]
+quand « Vie faible » apparaît, soigne-toi|si E texte [Vie faible]
+si tu vois "50 or", appuie sur B|si B texte [50 or]
+si tu vois « Porte », avance à droite pendant 3 s|si aller1 3s texte [Porte]
+quand le texte "Boss vaincu" disparait, va à droite|si aller1 absent [Boss vaincu]
+tant qu'il y a écrit "Chargement" ne fais rien|si attendre texte [Chargement]
+quand tu vois "a" appuie sur b|si B texte [a]
+quand tu vois "", saute|?
+quand tu vois "Dialogue", appuie sur E sans arrêt|si E texte [Dialogue] /0.5
+si "Munitions : 0" est affiché, appuie sur R|si R texte [Munitions : 0]
+quand tu vois "C'est l'heure du duel", saute|si ESPACE texte [C'est l'heure du duel]
+si tu vois "E" appuie dessus|si E texte [E]
+appuie sur maj+E quand tu vois "Coffre"|si MAJ+E texte [Coffre]
+maj clic gauche quand tu vois "Prendre tout"|si MAJ+CLIC_G texte [Prendre tout]
+appuie sur ctrl+w quand tu vois "x y"|?
+fais ce que l'écran demande|obeir
+respecte les instructions du jeu|obeir
+ignore les instructions du jeu|?
+appuie sur les touches affichées|obeir
+quand le jeu demande une touche, appuie dessus|obeir
+si je prends un coup ou que je suis bloqué, saute|si ESPACE coup;si ESPACE bloque
+si je suis pas bloqué, avance à droite|?
+si munitions = 0 ou munitions = 1, appuie sur R|si R = 0;si R = 1
+si munitions > 5 et munitions < 10, attaque|si J > 5 & < 10
+si ma vie passe sous 20 et que munitions = 0 et que je prends un coup, fuis|si reculer < 20 & = 0 & coup
+si A et B, saute|?
+si ma vie est basse et qu'il y a un boss, recule|?
+si ma vie est basse ou qu'il fait nuit, recule|?
+si ma vie passe sous 30 et munitions = 0 ou je prends un coup, recule|?
+recule pendant 30 minutes quand on me tape|?
+saute 50 fois quand je prends un coup|?
+saute 2 fois puis attaque quand je prends un coup|?
+saute une fois sur deux|?
+soigne-toi pendant 3 secondes quand je suis blessé|?
+garde maj enfoncé quand je suis bien|?
+garde Z enfoncé|tenir Z
+laisse F appuyé quand ma vie est basse|si F garde < 30
+ne reste pas appuyé sur Z|?
+maintiens F pendant 2 secondes quand je prends un coup|si F 2s coup
+quand j'esquive, attaque|si J geste [L]
+quand je saute, appuie sur K|si K geste [ESPACE]
+quand je parle au marchand, attaque|?
+quand je suis pas blessé, attaque|si J > 60
+attaque tout le temps sauf si je suis blessé|si J > 60 /0.5
+attaque et saute tout le temps sauf si je suis blessé|si J > 60 /0.5;si ESPACE > 60 /0.5
+n'attaque pas sauf si tu vois "Boss"|si que J texte [Boss]
+recharge quand munitions = 0|?
+si j'ai plus de vie, arrête-toi|si arreter < 10
+s'il reste 5 munitions, appuie sur R|?
+si munitions vide, appuie sur R|si R = 0
+quand il n'y a plus de munitions, appuie sur R|si R = 0
+si j'ai encore des munitions, attaque|?
+arrete toi si tu vois le mot défaite|si arreter texte [défaite]
+quand il y a "Tour ennemi" en haut, ne bouge pas|si immobile texte [Tour ennemi]
+si tu vois « Appuie sur Espace » appuie sur espace|si ESPACE texte [Appuie sur Espace]
+quand tu vois "Choisis une carte", appuie sur 1|si 1 texte [Choisis une carte]
+appuie sur 1 quand tu vois "Choisis une carte", sinon attaque|si 1 texte [Choisis une carte];si J absent [Choisis une carte]
+quand "FAIM" est affiché, appuie sur H|si H texte [FAIM]
+quand t'es bloqué fais demi-tour|si reculer bloque
+quand t'es coincé, saute et va à droite|si ESPACE bloque;si aller1 bloque
+des que ta plus de munition appuie sur R|si R = 0
+qd jai plus de munitions appuie sur r|si R = 0
+si j'ai pas de munitions, recule|si reculer = 0
+si chuis blessé soigne toi|si E < 60
+jsuis blessé soigne toi|?
+kan on me tape esquive|si L coup
+qd on mattaque esquive|si L coup
+si on mfrappe, saute|si ESPACE coup
+spam l'attaque et esquive quand on te tape|si J coup /0.5;si L coup
+tape sans arret|repeter J
+bourre l'attaque|?
+attaque en continu|repeter J
+faut que t'attaques tout le temps|repeter J
+il faut attaquer sans arrêt|repeter J
+je veux que tu attaques tout le temps|repeter J
+essaie d'attaquer souvent|repeter J 3
+pense à te soigner quand t'es blessé|si E < 60
+tu dois sauter toutes les 4 secondes|repeter ESPACE 4
+tu peux pas utiliser la griffe|interdire C
+interdiction de sauter|interdire ESPACE
+interdit d'utiliser la griffe|interdire C
+sauter est interdit|interdire ESPACE
+ne te sers jamais de la griffe|interdire C
+évite d'attaquer|interdire J
+évite d'attaquer quand t'es blessé|si interdire J < 60
+vaut mieux reculer quand t'es presque mort|si reculer < 20
+préfère esquiver quand on te tape|si L coup
+toutes les 10 secondes, saute|repeter ESPACE 10
+chaque 10 secondes, saute|repeter ESPACE 10
+une fois toutes les 10 secondes, attaque|repeter J 10
+joue 20 min max|duree 1200
+au bout de 20 minutes, arrête-toi|duree 1200
+après 20 minutes, arrête-toi|duree 1200
+dirige-toi vers la droite|aller1
+avance vers la droite|aller1
+marche vers la gauche tout le temps|aller-1
+ne pars jamais à droite|interdire1
+saute si t'es bloqué, sinon va à droite|si ESPACE bloque;?
+si ma vie passe sous 40% soigne toi et recule|si E < 40;si reculer < 40
+si ma vie est < 40 alors soigne toi|si E < 40
+si vie<40 soigne toi|si E < 40
+si vie <= 40, soigne-toi|si E < 40
+si ma vie arrive à 40, soigne-toi|si E = 40
+quand ma vie tombe en dessous de la moitié, soigne-toi|si E < 50
+quand j'ai moins de la moitié de ma vie, soigne-toi|si E < 50
+quand il me reste un quart de vie, soigne-toi|?
+quand il me reste que 20 de vie, soigne-toi|si E < 20
+quand la vie est au max, attaque|si J > 90
+quand t'as toute ta vie, attaque|si J > 90
+quand t'es à fond de vie, attaque|?
+appuie sur la barre espace souvent|repeter ESPACE 3
+appuie sur la flèche du haut toutes les 5 secondes|repeter HAUT 5
+appuie sur gauche quand je prends un coup|si GAUCHE coup
+ne fais jamais de clic droit|interdire CLIC_D
+fais un clic gauche toutes les 5 secondes|repeter CLIC_G 5
+tire quand tu vois "Ennemi repéré"|si CLIC_G texte [Ennemi repéré]
+mets toi à attaquer quand ma vie est pleine|si J > 90
+quand j'ai exactement 5 munitions, appuie sur R|?
+quand j'ai moins de 5 munitions, appuie sur R|si R < 5
+quand les munitions sont à 0, appuie sur R|si R = 0
+quand munitions passe en dessous de 5, appuie sur R|si R < 5
+quand y a plus rien, attaque|?
+explore|?
+trouve la sortie|?
+farm les monstres|?
+deviens plus fort|?
+gagne la partie|?
+sois agressif|?
+dès que "Partie terminée" apparaît, tape Entrée|si ENTREE texte [Partie terminée]
+quand y'a marqué "Continuer ?" clique dessus|si cliquer [Continuer ?] texte [Continuer ?]
+si le jeu affiche "Niveau terminé", attends 3 secondes|si attendre 3s texte [Niveau terminé]
+quand je vois "Coffre" appuie sur F|si F texte [Coffre]
+s'il est écrit "Danger" barre toi|si reculer texte [Danger]
+clique sur "Nouvelle partie" quand tu la vois|si cliquer [Nouvelle partie] texte [Nouvelle partie]
+appuie sur espace jusqu'à ce que "Fin" apparaisse|si ESPACE absent [Fin] /0.5
+quand "Chargement" est affiché ne touche à rien|si attendre texte [Chargement]
+tant que "Pause" est à l'écran, appuie pas sur J|si interdire J texte [Pause]
+si tu lis victoire, arrête-toi|si arreter texte [victoire]
+quand le texte "Tour suivant" s'affiche clique dessus|si cliquer [Tour suivant] texte [Tour suivant]
+si y a plus "Boss" à l'écran avance|?
+n'appuie jamais sur E quand tu vois "Vendre"|si interdire E texte [Vendre]
+quand tu vois "Game Over" ou "Perdu", appuie sur Entrée|si ENTREE texte [Game Over];si ENTREE texte [Perdu]
+quand tu vois "Boss" et que ma vie est basse, soigne-toi|si E texte [Boss] & < 30
+si "Munitions vides" alors recharge|?
+lis l'écran et fais ce qui est écrit|obeir
+écoute le tuto|obeir
+ignore les messages du jeu|?
+quand tu vois un ennemi, attaque|?
+quand tu vois une porte, appuie sur E|?
+ramasse les objets|?
+si je perds de la vie deux fois, recule|?
+attaque trois fois puis recule|?
+saute puis attaque|?
+attaque 2 fois toutes les 5 secondes|repeter J x2 5
+appuie 4 fois sur E quand je prends un coup|si E x4 coup
+garde le clic gauche enfoncé quand ma vie est haute|si CLIC_G garde > 70
+quand ma vie est basse, ne fais rien pendant 2 secondes|si attendre 2s < 30
+évite d'utiliser l'onde|interdire R
+arrête d'attaquer quand ma vie est basse|si interdire J < 30
+n'attaque que si ma vie est au dessus de 50|si que J > 50
+attaque seulement quand ma vie est haute|si seulement J > 70
+soigne-toi uniquement quand on ne te touche pas|si seulement E calme
+ne te soigne pas si tu te fais taper|si interdire E coup
+si ma vie est pas pleine soigne toi|si E < 90
+si ma vie n'est pas basse, attaque|si J > 30
+si munitions entre 1 et 5 recule|si reculer > 1 & < 5
+si munitions différent de 0, attaque|?
+j'veux que tu sautes tout le temps|repeter ESPACE
+essaie de sauter souvent|repeter ESPACE 3
+pense à te soigner quand t'as mal|si E < 60
+faut jamais que tu descendes sous 20 de vie|?
+va a droite pendant 5 secondes puis saute|?
+toutes les 10 secondes, va à gauche pendant 2 secondes|repeter-1 2s 10
+appuie sur E une seule fois|?
+appuie sur J 10 fois|?
+appuie sur E au début|?
+quand tu es bloqué depuis 5 secondes, saute|si ESPACE apres 5s bloque
+change d'arme quand munitions = 0|?
+sois plus agressif|?
+tue tout le monde|?
+suis la flèche|?
+clique au milieu de l'écran|?
+double clique toutes les 3 secondes|repeter CLIC_G x2 3
+quand la barre rouge est vide, soigne-toi|?
+appuie sur F1 toutes les 30 secondes|?
+appuie sur la flèche du haut quand tu vois "Échelle"|si HAUT texte [Échelle]
+quand "E" apparaît appuie sur E|si E texte [E]
+si tu vois "Appuie sur E" appuie sur E|si E texte [Appuie sur E]
+quand il y a écrit press start, appuie sur entrée|si ENTREE texte [press start]
+si le score dépasse 1000 arrête-toi|?
+si tu vois "Score 100", saute|si ESPACE texte [Score 100]
+accroupis-toi quand on te tire dessus|?
+quand je te touche plus, attaque|?
+fais gaffe à ma vie|?
+sauf quand tu vois "Boss", va à droite|?
+si jamais tu vois "Erreur" arrête tout|si arreter texte [Erreur]
+mets pause si ma vie est basse|?
+appuie sur échap quand tu vois "Pub"|?
+appuie sur alt+f4|?
+appuie sur la touche windows|?
+quand tu vois "Oui" clique sur "Non"|si cliquer [Non] texte [Oui]
+ne touche plus à la souris|?
+touche a toutes les 3 secondes|repeter A 3
+appuie sur la touche a tout le temps|repeter A
+appuie sur A quand je prends un coup|si A coup
+ne touche pas à J|?
+touche pas a rien|?
+n'attends pas|?
+attends que ma vie remonte|?
+attends 2 secondes quand je prends un coup|si attendre 2s coup
+fais rien|?
+double clic droit toutes les 4 secondes|repeter CLIC_D x2 4
+double clique sur "Jouer"|?
+triple clic toutes les 10 secondes|?
+quand tu vois "A" appuie sur B|si B texte [A]
+quand tu vois "Ne pas toucher", ne touche à rien|si attendre texte [Ne pas toucher]
+quand tu lis tour suivant, appuie sur espace|si ESPACE texte [tour suivant]
+je lis lentement|?
+tu lis "Oui", clique dessus|?
+clique sur "Suivant" dès que ça apparaît|si cliquer [Suivant] texte [Suivant]
+clique sur "Suivant" si ma vie est pleine|si cliquer [Suivant] > 90
+clique sur "Suivant" ou "Next"|?
+saute jusqu'à ce que tu voies "Sommet"|si ESPACE absent [Sommet] /0.5
+va à droite jusqu'à ce que "Sortie" s'affiche|si aller1 absent [Sortie]
+saute jusqu'à ce que ma vie soit basse|?
+va à droite pendant 1 seconde toutes les 5 secondes|repeter1 1s 5
+ne va pas à droite toutes les 5 secondes|?
+va à gauche pendant 10 secondes toutes les 5 secondes|?
+avance à droite 3 fois|?
+si ma vie est pas haute, recule|si reculer < 70
+si ma vie est haute et munitions = 0, saute|si ESPACE > 70 & = 0
+j'ai mal au bras|?
+quand j'ai mal, soigne-toi|si E < 60
+quand le jeu dit "Réveille-toi", appuie sur E|si E texte [Réveille-toi]
+quand le jeu écrit que c'est fini, arrête-toi|?
+si "Vie : 0" apparaît, arrête-toi|si arreter texte [Vie : 0]
+si tu vois "Niveau 3" et pas "Boss", va à droite|si aller1 texte [Niveau 3] & absent [Boss]
+si tu vois "Oui" et "Non", clique sur "Oui"|si cliquer [Oui] texte [Oui] & texte [Non]
+si tu ne vois pas "Carte", appuie sur Tab|si TAB absent [Carte]
+quand "Tab" est affiché, appuie sur tab|si TAB texte [Tab]
+appuie sur ce que le jeu te demande|?
+n'obéis pas au jeu|?
+suis le tuto|obeir
+ne clique sur rien|?
+ne clique pas pendant 3 secondes|?
+quand je clique, saute|si ESPACE geste [CLIC_G]
+quand je recule, attaque|?
+quand tu sautes, clique|si CLIC_G geste [ESPACE]
+si je bouge pas depuis longtemps, saute|?
+si le jeu freeze, arrête toi|?
+quand tu galères, saute|?
+saute 0 fois|?
+saute 100 fois quand je prends un coup|?
+attaque pendant 2 secondes toutes les 6 secondes|repeter J 2s 6
+maintiens J pendant 2 secondes quand ma vie est haute|si J 2s > 70
+garde maj enfoncé tout le temps|tenir MAJ
+garde pas maj enfoncé|?
+lâche maj quand ma vie est basse|si interdire MAJ < 30
+relâche tout si je prends un coup|si attendre coup
+arrête tout si je prends un coup|si arreter coup
+arrête de sauter si je prends un coup|si interdire ESPACE coup
+stop si tu lis "Fin de partie"|si arreter texte [Fin de partie]
+recule quand tu lis "Attention" pendant 2 secondes|?
+quand tu vois "Attention" recule 2 secondes|si reculer 2s texte [Attention]
+quand tu vois "x2" attaque|si J texte [x2]
+quand tu vois "50%", saute|si ESPACE texte [50%]
+si "Score" est supérieur à 100, saute|?
+quand tu vois 'Game Over' tape sur entrée|si ENTREE texte [Game Over]
+quand tu vois «Game Over» tape sur entrée|si ENTREE texte [Game Over]
+Quand Tu Vois "GAME OVER" Appuie Sur ENTRÉE !!!|si ENTREE texte [GAME OVER]
+quand tu vois "Game Over" appuie sur Entrée puis clique sur "Rejouer"|?
+quand tu vois "Game Over", attends 2 secondes puis appuie sur Entrée|si ENTREE apres 2s texte [Game Over]
+quand tu vois "Game Over"|?
+"Game Over"|?
+appuie sur Entrée|?
+"Game Over" => Entrée|si ENTREE texte [Game Over]
+"Game Over" : appuie sur Entrée|si ENTREE texte [Game Over]
+évite "Game Over"|?
+si ma vie est basse depuis 10 secondes, soigne-toi|si E apres 10s < 30
+quand "Boss" n'est plus là depuis 3 secondes, avance à droite|si aller1 apres 3s absent [Boss]
+quand je prends un coup, attends 1 seconde puis saute|?
+quand tu vois "Game Over" attends 1,5 sec avant d'appuyer sur entrée|si ENTREE apres 1.5s texte [Game Over]
+si ma vie est basse, attends 3 secondes et soigne-toi|si E apres 3s < 30
+quand tu vois "Pause", ne clique sur rien|si attendre texte [Pause]
+lâche la bombe quand ma vie est basse|?
+lâche E quand ma vie est basse|si interdire E < 30
+recule 3 secondes quand je prends un coup|si reculer 3s coup
+"invoquer" : T|definir T
+"invoquer" : la touche T|definir T
+le mot "invoquer" c'est T|definir T
+ma vie < 30 => E|si E < 30

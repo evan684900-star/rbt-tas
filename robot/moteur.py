@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import consignes, experts, garde, infos, manette, raisons, sessions
+from . import consignes, ecrit, experts, garde, infos, manette, raisons, sessions, souvenirs
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -38,6 +38,7 @@ class Etat:
     appuis_minute: float = 0.0
     touches: set = field(default_factory=set)
     certitude: float | None = None
+    perdu: float = 0.0          # secondes passées devant des écrans que le joueur n'a jamais montrés
     pense: str = ""             # pourquoi le robot fait ce qu'il fait
     progres: float = 0.0
     reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
@@ -158,6 +159,7 @@ class Moteur:
             self.etat.message = ""
         cerveau.leger()
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
+        memoire = souvenirs.Souvenirs.du_jeu(jeu)
 
         def decider(image, petite, reprise, lues):
             nonlocal dit
@@ -167,21 +169,32 @@ class Moteur:
             pile.append(petite)
             while len(pile) < PILE:
                 pile.append(petite)
-            touches, certitude, vise = cerveau.decider(np.stack(pile), lues)
+            perdu = False
             if reprise or self.etat.main_humaine:
                 reflexion.reprendre()
+                if memoire:
+                    memoire.reprendre()
+            elif memoire:
+                perdu = memoire.regarder(petite, time.perf_counter())
+                self.etat.perdu += perdu / IPS
+            touches, certitude, vise = cerveau.decider(np.stack(pile), lues, perdu)
             if not self.etat.main_humaine:
                 t = time.perf_counter()
                 vie = next((z.nom for z, _ in self.etat.infos if z.role == "vie"), None)
                 touches = reflexion.appliquer(touches, petite, {z.nom: v for z, v in self.etat.infos}, t, vie)
                 if reflexion.pense:
                     self.etat.pense, dit = reflexion.pense, t
+                elif perdu:
+                    self.etat.pense = "Tu ne m'as jamais montré ça : je ne sais pas quoi faire. F9 pour me montrer."
                 elif t - dit > 2:       # le temps de lire
                     self.etat.pense = ""
             return touches, certitude, vise
 
         self._obeir(fenetre, jeu, decider)
         self.etat.message += reflexion.bilan_ecrit()
+        if self.etat.perdu >= 3:
+            self.etat.message += (f" J'étais perdu pendant {self.etat.perdu:.0f} s : retrouve ces moments dans Analyses, « Revoir cette partie », "
+                                  "et montre-moi quoi y faire.")
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
@@ -189,17 +202,33 @@ class Moteur:
 
     def _obeir(self, fenetre, jeu, decider, expert=False):
         """Boucle de jeu où les consignes écrites du joueur corrigent les décisions du robot."""
-        c = consignes.Consignes.du_jeu(jeu)
+        c, dit = consignes.Consignes.du_jeu(jeu), 0.0
+        yeux = ecrit.Yeux() if any(r.lit for r in c.regles) else None
 
         def corrige(image, petite, reprise, lues):
+            nonlocal dit
             touches, certitude, vise = decider(image, petite, reprise, lues)
             if c.regles and not self.etat.main_humaine:
-                touches = c.appliquer(touches, {z.nom: v for z, v in self.etat.infos}, time.perf_counter())
+                t = time.perf_counter()
+                if yeux:
+                    yeux.montrer(image, t)
+                touches = c.appliquer(touches, {z.nom: v for z, v in self.etat.infos}, t, yeux, petite)
+                vise = c.vise or vise
+                if c.dit:
+                    self.etat.pense, dit = c.dit, t
+                elif expert and t - dit > 2:    # le temps de lire
+                    self.etat.pense = ""
                 if c.arret:
                     self._stop.set()
             return touches, certitude, vise
 
-        self._boucle(fenetre, jeu, corrige, expert)
+        try:
+            self._boucle(fenetre, jeu, corrige, expert)
+        finally:
+            if yeux:
+                yeux.fermer()
+        if yeux and yeux.erreur:
+            self.etat.message += f" Je n'ai pas réussi à lire l'écran : {yeux.erreur}"
         if c.arret:
             self.etat.message = f"Je me suis arrêté, comme demandé : {c.arret}"
 
@@ -319,7 +348,7 @@ class Moteur:
                         continue
                     for t in tenues - voulues:
                         sys_.envoyer(t, False)
-                    for t in voulues - tenues:
+                    for t in sorted(voulues - tenues, key=lambda t: t not in ("MAJ", "CTRL")):     # « Maj + E » : Maj d'abord
                         sys_.envoyer(t, True)
                     tenues.clear()
                     tenues.update(voulues)

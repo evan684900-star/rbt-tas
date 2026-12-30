@@ -4,6 +4,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, progression, recettes, raisons, sessions, stockage
+from . import analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, recettes, raisons, sessions, souvenirs, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
@@ -609,8 +610,9 @@ class DialogueMission(QDialog):
 class DialogueConsignes(QDialog):
     """Des consignes écrites, une par ligne, avec ce que le robot en a compris."""
 
-    def __init__(self, parent, jeu):
+    def __init__(self, parent, jeu, photographier=None):
         super().__init__(parent)
+        self.photographier = photographier
         self.setWindowTitle("Mes consignes")
         self.resize(620, 600)
         self.jeu, self.zones, self.actions = jeu, infos.a_surveiller(jeu, (1920, 1080)), consignes.actions(jeu)
@@ -628,10 +630,22 @@ class DialogueConsignes(QDialog):
         self.texte.setPlaceholderText(consignes.EXEMPLES_ACTIONS if self.actions else consignes.EXEMPLES)
         self.texte.textChanged.connect(self.verifier)
         v.addWidget(self.texte, 1)
+        self.lu = texte("Je sais aussi lire le jeu : écris « quand tu vois \"Game Over\", appuie sur Entrée ». Si le menu des touches de "
+                        "ton jeu est ouvert, je peux aussi y apprendre tes touches.", "doux", True)
+        self.lu.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(self.lu)
         self.compris = texte("", "doux", True)
         self.compris.setTextFormat(Qt.TextFormat.PlainText)
-        v.addWidget(self.compris)
+        zone = QScrollArea()        # beaucoup de consignes : la fenêtre ne doit pas dépasser l'écran
+        zone.setWidgetResizable(True)
+        zone.setWidget(self.compris)
+        zone.viewport().setStyleSheet("background: #0b0b0b")
+        self.compris.setAlignment(Qt.AlignmentFlag.AlignTop)
+        v.addWidget(zone, 1)
         ligne = QHBoxLayout()
+        self.b_lire = bouton("Lire l'écran du jeu", self.lire_ecran)
+        self.b_lire.setVisible(photographier is not None)
+        ligne.addWidget(self.b_lire)
         ligne.addStretch()
         ligne.addWidget(bouton("Annuler", self.reject))
         ligne.addWidget(bouton("Enregistrer", self.accept, "principal"))
@@ -643,6 +657,33 @@ class DialogueConsignes(QDialog):
         self.compris.setText("\n".join([f"✓ {r}" if isinstance(r, consignes.Regle) else f"✗ « {l[:50]} » : {r}" for l, r in lues]
                                        + [f"⚠ {x}" for x in consignes.contradictions(lues)])
                              or "Rien d'écrit pour l'instant. En gris, des exemples.")
+
+    def lire_ecran(self):
+        """Montre ce que le robot arrive à lire dans le jeu, et note les touches si le menu des commandes est ouvert."""
+        self.b_lire.setEnabled(False)
+        self.lu.setText("Je regarde le jeu…")
+        self.photographier(500, self._lire_image)
+
+    def _lire_image(self, image):
+        self.b_lire.setEnabled(True)
+        if image is None:
+            return self.lu.setText("Je ne vois pas la fenêtre du jeu. Est-elle réduite ou fermée ?")
+        try:
+            lignes = ecrit.lire(image)
+        except Exception as x:
+            return self.lu.setText(f"Je n'ai pas réussi à lire : {x}")
+        if not lignes:
+            return self.lu.setText("Je ne lis aucun texte sur cet écran.")
+        dit = "J'ai lu : " + ", ".join(f"« {x.texte} »" for x in lignes[:25]) + ("…" if len(lignes) > 25 else ".")
+        menu = ecrit.touches_du_menu(lignes)
+        if len(menu) >= 3:      # une ou deux paires peuvent être un hasard
+            deja = {r.info for _, r in consignes.lire(self.texte.toPlainText(), self.zones, self.actions)
+                    if isinstance(r, consignes.Regle) and r.genre == "definir"}
+            neuves = [f"{a} = {etiquette(t)}" for a, t in menu if a not in deja]
+            if neuves:
+                self.texte.setPlainText("\n".join([self.texte.toPlainText().rstrip(), *neuves]).lstrip("\n"))
+            dit = f"J'ai trouvé {len(menu)} touches dans ce menu. Vérifie-les, et corrige si j'ai mal lu une lettre."
+        self.lu.setText(dit)
 
     def accept(self):
         consignes.sauver(self.jeu, self.texte.toPlainText())
@@ -1084,7 +1125,7 @@ class PageJouer(QWidget):
         self._photographier(500, self._choisir_infos)  # le temps que le jeu passe devant
 
     def ecrire_consignes(self):
-        DialogueConsignes(self.window(), self.nom_jeu()).exec()
+        DialogueConsignes(self.window(), self.nom_jeu(), self._photographier).exec()
 
     def echanger_cerveau(self):
         jeu = self.nom_jeu()
@@ -1303,13 +1344,20 @@ class DialogueRevoir(QDialog):
         self.b_coup = bouton("Coup suivant", self.coup_suivant)
         self.b_rate = bouton("Début du raté", self.marquer)
         self.b_effacer = bouton("Effacer ce raté", self.effacer)
-        for b in (self.b_lire, self.b_coup, self.b_rate, self.b_effacer):
+        self.b_perdu = bouton("Où il était perdu", self.perdu_suivant)
+        for b in (self.b_lire, self.b_coup, self.b_perdu, self.b_rate, self.b_effacer):
             ligne.addWidget(b)
         ligne.addStretch()
         ligne.addWidget(bouton("Fermer", self.accept))
         v.addLayout(ligne)
         self.coups = [c["image"] for c in session["coups"] or []]
         self.b_coup.setVisible(bool(self.coups))
+        # Recalculé à chaque fois : un endroit montré depuis n'est plus un endroit inconnu.
+        memoire = None if self.humain.all() else souvenirs.Souvenirs.du_jeu(Path(session["dossier"]).parent.parent.name)
+        perdus = memoire.moments_perdus(self.images, self.ips) & ~self.humain if memoire else np.zeros(len(self.images), bool)
+        self.perdus = [a for a, _ in Frise.plages(perdus)]
+        self.est_perdu = perdus
+        self.b_perdu.setVisible(bool(self.perdus))
         self.minuteur = QTimer(self)
         self.minuteur.timeout.connect(self._avancer)
         self.aller(0)
@@ -1320,6 +1368,8 @@ class DialogueRevoir(QDialog):
             504, 504, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         tenues = " + ".join(etiquette(n) for n, t in zip(self.noms, self.tenues[i]) if t) or "rien"
         self.dit.setText(f"{format_duree(i / self.ips)}, {'toi' if self.humain[i] else 'le robot'} : {tenues}")
+        if self.est_perdu[i]:
+            self.dit.setText(self.dit.text() + " (perdu : tu ne lui as jamais montré cet endroit)")
         rates = self.rates.copy()
         if self.debut_rate is not None:
             a, b = sorted((self.debut_rate, i))
@@ -1348,6 +1398,9 @@ class DialogueRevoir(QDialog):
         """Se place une seconde et demie avant le prochain coup, pour voir comment il arrive."""
         recul = round(1.5 * self.ips)
         self.aller(max(0, next((c for c in self.coups if c - recul > self.i), self.coups[0]) - recul))
+
+    def perdu_suivant(self):
+        self.aller(next((p for p in self.perdus if p > self.i), self.perdus[0]))
 
     def marquer(self):
         if self.debut_rate is None:

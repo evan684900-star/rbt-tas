@@ -29,7 +29,7 @@ def test_comprendre(ligne, attendu):
 
 @pytest.mark.parametrize("ligne, indice", [
     ("il y a des ratons la nuit", "montre-le-moi"), ("sois plus malin", "pas compris"), ("si le mana passe sous 3, recule", "Je connais : Ma vie"),
-    ("si munitions est bas, recule", "nombre"), ("appuie sur E", "Quand"), ("si ma vie passe sous 30, danse", "pas compris"),
+    ("si munitions est bas, recule", "nombre"), ("appuie sur E", "Quand"), ("si ma vie passe sous 30, danse", "Apprends-la-moi"),
     ("explore tout le niveau", "montre-le-moi"), ("évite les pièges", "montre-le-moi"), ("recharger = beaucoup", "Quelle touche"),
 ])
 def test_dire_quand_on_ne_comprend_pas(ligne, indice):
@@ -79,13 +79,18 @@ def resume(r):
     """Une règle en quelques mots, comme dans consignes.txt."""
     if not isinstance(r, Regle):
         return "?"
+    plus = (f" x{r.fois}" if r.fois > 1 else "") + (f" {r.pendant:g}s" if r.pendant else "") + (" garde" if r.maintenir else "") + (f" apres {r.depuis:g}s" if r.depuis else "")
     if r.genre == "si":
-        quoi = {"touche": r.touche, "interdire": f"interdire{r.sens}" if r.sens else f"interdire {r.touche}",
+        quoi = {"touche": r.touche, "interdire": f"interdire{r.sens}" if r.sens else f"interdire {r.touche}", "cliquer": f"cliquer [{r.cible}]",
                 "aller": f"aller{r.sens}", "seulement": f"seulement {r.touche}", "que": f"que {r.touche}"}.get(r.action, r.action)
-        return f"si {quoi} " + ("coup" if r.signe == "coup" else f"{r.signe} {r.seuil:g}") + (f" /{r.delai:g}" if r.delai else "")
+        dites = [signe if signe in ("coup", "calme", "bloque") else f"{signe} [{info}]" if signe in ("texte", "absent", "geste") else f"{signe} {seuil:g}"
+                 for info, signe, seuil, _ in r.conditions]
+        return f"si {quoi}{plus} {' & '.join(dites)}" + (f" /{r.delai:g}" if r.delai else "")
+    if r.genre in ("immobile", "obeir"):
+        return r.genre
     if r.genre == "duree" or r.sens:
-        return f"duree {r.delai:g}" if r.genre == "duree" else f"{r.genre}{r.sens}"
-    return f"{r.genre} {r.touche}" + (f" {r.delai:g}" if r.genre in ("repeter", "espacer") and r.delai != 0.5 else "")
+        return f"duree {r.delai:g}" if r.genre == "duree" else f"{r.genre}{r.sens}" + (f"{plus} {r.delai:g}" if r.genre == "repeter" else "")
+    return f"{r.genre} {r.touche}{plus}" + (f" {r.delai:g}" if r.genre in ("repeter", "espacer") and r.delai != 0.5 else "")
 
 
 AUTRE_JEU = [infos.Zone(n, r, t, (0, 0, 1, 1)) for n, r, t in (

@@ -21,6 +21,8 @@ jobs:
             commande: python -u tests/bout_en_bout.py 60 90 essai
           - examen: Souris et garde en vrai
             commande: python -u tests/souris_en_vrai.py 75 30 essai
+          - examen: Lecture en vrai
+            commande: python -u tests/texte_en_vrai.py 90 essai
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
