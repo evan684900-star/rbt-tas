@@ -184,7 +184,7 @@ class Moteur:
                 if memoire:
                     memoire.reprendre()
             elif memoire:
-                perdu = memoire.regarder(petite, time.perf_counter())
+                perdu = self._perdu = memoire.regarder(petite, time.perf_counter())
                 prudent = memoire.prudent(time.perf_counter())
                 self.etat.perdu += perdu / IPS
                 if perdu:
@@ -226,6 +226,7 @@ class Moteur:
     def _obeir(self, fenetre, jeu, decider, expert=False):
         """Boucle de jeu où les consignes écrites du joueur corrigent les décisions du robot."""
         c, dit = questions.completer(jeu, consignes.Consignes.du_jeu(jeu)), 0.0
+        self._perdu = False
         yeux = ecrit.Yeux() if any(r.lit for r in c.regles) else None
 
         def corrige(image, petite, reprise, lues):
@@ -235,6 +236,7 @@ class Moteur:
                 t = time.perf_counter()
                 if yeux:
                     yeux.montrer(image, t)
+                c.perdu, c.photo = self._perdu, image
                 touches = c.appliquer(touches, {z.nom: v for z, v in self.etat.infos}, t, yeux, petite)
                 vise = c.vise or vise
                 if c.dit:

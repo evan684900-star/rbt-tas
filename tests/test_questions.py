@@ -88,6 +88,53 @@ def test_montrer_ou_cliquer():
     assert 4 <= sum(clics) <= 10 and not clics[0] and all(v in (None, (0.25, 0.75)) for _, v in t)
 
 
+def test_aller_quelque_part_ne_demande_pas_le_pixel_pres():
+    large = np.repeat(np.repeat(np.random.default_rng(5).integers(0, 255, (16, 16), np.uint8), 6, 0), 6, 1)
+    vue, decalee = large[:84, :84].copy(), large[4:88, 5:89].copy()
+    for dit, ailleurs in (("va à droite en sautant", {"D", "ESPACE"}), ("appuie sur E", {"Q"})):
+        questions.sauver("Jeu", [])
+        c = Carnet()
+        c.noter("inconnu", PHOTO, vue, 9.0)
+        questions.preparer("Jeu", c)
+        assert questions.repondre("Jeu", questions.ouvertes("Jeu")[0], dit)[0]
+        assert joue([decalee] * 3, {"Q"})[1][0][0] == ailleurs
+        assert joue([LIEUX[2]] * 3, {"Q"})[1][0][0] == {"Q"}
+
+
+@pytest.mark.parametrize("dit, attendu", [("va à gauche puis appuie sur E", 2), ("saute et attaque", 2), ("clique sur \"Jouer et sauver\"", 1),
+                                          ("appuie sur E trois fois puis va à gauche", 2), ("cours à droite", 1)])
+def test_reponses_en_plusieurs_morceaux(dit, attendu):
+    assert len(consignes.dans_un_lieu(dit, "k", {"attaque": "J"})) == attendu
+
+
+def test_perdu_devant_un_autre_onglet_il_se_sert_de_la_reponse():
+    """Même menu, autre onglet : il clique sur la croix montrée, seulement s'il est perdu et si la croix est là."""
+    from robot import souvenirs
+    alea = np.random.default_rng(3)
+    cadre = np.kron(alea.integers(0, 255, (14, 14), np.uint8), np.ones((60, 60), np.uint8))
+    autre = cadre.copy()
+    autre[300:540, 120:600] = np.kron(alea.integers(0, 255, (4, 8), np.uint8), np.ones((60, 60), np.uint8))
+    croix = np.eye(40, dtype=np.uint8) * 255 | np.eye(40, dtype=np.uint8)[::-1] * 255
+    for a in (cadre, autre):
+        a[20:60, 780:820] = croix
+    sans = autre.copy()
+    sans[0:120, 720:840] = np.arange(120, dtype=np.uint8)
+    petit = lambda a: np.asarray(Image.fromarray(a).resize((84, 84)))
+    ecart = 1 - souvenirs.forme(petit(cadre)) @ souvenirs.forme(petit(autre))
+    assert souvenirs.PAREIL < ecart < consignes._VOISIN
+    c = Carnet()
+    c.noter("inconnu", Image.fromarray(cadre).convert("RGB"), petit(cadre), 9.0)
+    questions.preparer("Jeu", c)
+    assert questions.repondre("Jeu", questions.ouvertes("Jeu")[0], "", (800 / 840, 40 / 840))[0]
+
+    def clique(ecran, perdu):
+        r = questions.completer("Jeu", consignes.Consignes([]))
+        r.perdu, r.photo = perdu, Image.fromarray(ecran)
+        return any("CLIC_G" in r.appliquer(set(), {}, 10 + i / 15, None, petit(ecran)) for i in range(15))
+    assert clique(cadre, False) and clique(autre, True)
+    assert not clique(autre, False) and not clique(sans, True)
+
+
 def test_une_reponse_qui_ne_marche_pas():
     questions.preparer("Jeu", note((0, "bloque", 2)))
     questions.repondre("Jeu", questions.ouvertes("Jeu")[0], "saute")

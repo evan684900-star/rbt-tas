@@ -54,6 +54,19 @@ def _decales(cases):
     return _norme(f.reshape(-1, COTE * COTE))
 
 
+def empreinte(image):
+    """Ce qui permet de reconnaître une pièce même un peu décalée, ou None s'il n'y a pas de vrai décor."""
+    cases = _cases(image[None])[0]
+    milieu = cases[GLISSE:-GLISSE, GLISSE:-GLISSE]
+    centre = _centre(cases)
+    return centre if centre.any() and (np.abs(milieu - np.median(milieu)) > 6).mean() >= DECOR else None
+
+
+def ressemblances(image, empreintes):
+    """Ressemblance de l'écran avec chaque pièce, au meilleur décalage de la caméra."""
+    return (_decales(_cases(image[None])[0]) @ empreintes.T).max(axis=0)
+
+
 class Carte:
     def __init__(self):
         self.vues = np.zeros((0, COTE * COTE), np.float32)      # le milieu de l'écran : le score et la vie sont au bord
@@ -120,13 +133,11 @@ class Carte:
     # --- se repérer ---
     def reconnaitre(self, image, ici=None, ajouter=False):
         """Numéro de l'endroit, ou None. `ici` : l'endroit d'avant, qui garde la priorité quand on hésite."""
-        cases = _cases(image[None])[0]
-        centre = _centre(cases)
-        milieu = cases[GLISSE:-GLISSE, GLISSE:-GLISSE]
-        if not centre.any() or (np.abs(milieu - np.median(milieu)) > 6).mean() < DECOR:
+        centre = empreinte(image)
+        if centre is None:
             return None
         if len(self.vues):
-            notes = (_decales(cases) @ self.vues.T).max(axis=0)
+            notes = ressemblances(image, self.vues)
             if ici is not None and notes[ici] >= PIECE - 0.05:
                 return ici
             k = int(notes.argmax())

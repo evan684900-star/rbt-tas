@@ -825,7 +825,7 @@ class DialogueQuestions(QDialog):
         self.reponse.setObjectName("cherche")
         self.reponse.setMaxLength(200)
         self.reponse.setPlaceholderText({"touche": "recharger", "coup": "recule, esquive, saute…"}.get(
-            q.genre, "appuie sur E, saute, attends, clique sur \"Continuer\"…"))
+            q.genre, "appuie sur E, va à droite en sautant, attends, clique sur \"Continuer\"…"))
         self.reponse.returnPressed.connect(self.repondre)
         if photo and q.endroit:
             v.addWidget(texte("Écris ce que je dois faire, ou clique sur l'image si je dois cliquer là.", "doux", True))

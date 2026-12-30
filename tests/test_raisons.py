@@ -137,6 +137,16 @@ def test_coince_il_va_voir_ailleurs():
     assert not f.bilan["figes"] and all(x == {"DROITE"} for x in s)
 
 
+def test_coince_dans_un_menu_il_essaie_les_autres_touches():
+    """Marcher ne sert à rien dans une boutique : il essaie les touches du joueur, et s'arrête quand l'écran change."""
+    h = {"repetitions": {"E": 0, "J": 1, "ENTREE": 0, "CLIC_G": 3}, "fige": 2.0, "marche": ["DROITE", "GAUCHE"]}
+    f, s = jouer([], set(), [1.0] * 600, h, fixe=True)
+    assert all(appuis(s, n) for n in ("E", "J", "ENTREE")) and not appuis(s, "CLIC_G")
+    assert min(i for i, x in enumerate(s) if x & {"E", "J", "ENTREE"}) > 8 * 15       # pas tout de suite
+    f, s = jouer([], {"DROITE"}, [1.0] * 400, h)
+    assert not any(appuis(s, n) for n in ("E", "J", "ENTREE"))
+
+
 def test_il_campe_malgre_une_bougie_qui_bouge():
     """Le décor ne change pas, mais un petit truc s'agite : il doit quand même partir, en sautant."""
     scene = np.repeat(FOND[:1], 60, axis=0).copy()

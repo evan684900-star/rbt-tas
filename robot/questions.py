@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import consignes, infos, raisons, sessions
+from . import carte, consignes, infos, raisons, sessions
 from .souvenirs import PAREIL, forme, glisse
 from .touches import CLICS, etiquette
 
@@ -309,6 +309,11 @@ def completer(jeu, c):
         if not isinstance(x, str):
             c.regles += x
             c.lieux[q.id] = r
+            if q.point and (image := capture(jeu, q)) is not None and (motif := consignes.decoupe(image, q.point)) is not None:
+                c.boutons[q.id] = (tuple(q.point), motif)
+            piece = carte.empreinte(v) if x[0].action in ("aller", "reculer") else None
+            if piece is not None:
+                c.pieces[q.id] = piece
     return c
 
 

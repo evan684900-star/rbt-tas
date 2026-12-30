@@ -5,6 +5,7 @@ ce qui était affiché (vie, munitions…) et aux coups reçus, puis regarde ce 
 Une raison n'est gardée que si le hasard ne peut presque jamais donner un lien aussi net.
 """
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -437,6 +438,7 @@ class Reflexion:
         self.vue, self.vue_depuis = None, 0.0
         self.sortie = (0.0, None)       # il s'éloigne jusqu'à ce moment, avec cette touche
         self.sorties = 0
+        self.cles = []          # (moment, touche) : les touches qu'il essaie parce que marcher n'a rien changé
         self.avant = set()
         self.retenues = set()
         self.vraies = {}        # numéro de raison -> depuis quand elle est vraie
@@ -450,6 +452,7 @@ class Reflexion:
     def reprendre(self):
         """La partie a repris ailleurs : l'écran d'avant ne compte plus."""
         self.vue, self.lieux, self.avant, self.sortie, self.vraies = None, Lieux(), set(), (0.0, None), {}
+        self.cles = []
 
     def occupe(self, t):
         """Vrai pendant une action longue, comme se soigner : ce n'est pas le moment de bouger."""
@@ -548,7 +551,17 @@ class Reflexion:
     def _partir(self, t):
         if self.marche:
             self.sortie = (t + 1.5 + 0.75 * min(self.sorties, 6), self.marche[self.sorties % min(2, len(self.marche))])
-            self.sorties += 1
+        self.sorties += 1
+
+    def _essayer(self, t):
+        """Marcher n'a rien changé : c'est peut-être un menu. Il essaie les touches du joueur, les moins tentées d'abord."""
+        if self.sorties < 2 or self.cles:
+            return
+        tentees = Counter(e[1] for e in self.essais)
+        cles = [n for n in self.repetitions if n not in MARCHE and n not in CLICS]
+        cles.sort(key=lambda n: tentees[n])
+        debut = max(t, self.sortie[0]) + 0.3
+        self.cles = [(debut + 1.2 * i, n) for i, n in enumerate(cles[:4])]
 
     def _rappels(self, touches, lues, t):
         """Le joueur réagissait presque toujours : si le réseau oublie, le bon sens s'en charge."""
@@ -590,11 +603,17 @@ class Reflexion:
             self.vue_depuis = t
             self.bilan["figes"] += 1
             self._partir(t)
+            self._essayer(t)
         if self.lieux.nouveau(sig, t):
-            self.ici_depuis, self.sorties = t, 0
+            self.ici_depuis, self.sorties, self.cles = t, 0, []
         elif (t - self.ici_depuis > self.ennui or t - self.lieux.arrivee > self.campement) and t > self.sortie[0] + 2:   # il laisse au réseau le temps de reprendre
             self.bilan["figes"] += 1
             self._partir(t)
+            self._essayer(t)
+        self.cles = [c for c in self.cles if t < c[0] + 0.2]
+        if self.cles and t >= self.cles[0][0]:
+            touches = touches - set(MARCHE) | {self.cles[0][1]}
+            self.pense = f"Je suis coincé, j'essaie {etiquette(self.cles[0][1])}."
         if t < self.sortie[0] and self.sortie[1]:
             touches = touches - set(MARCHE) | {self.sortie[1]}
             if self.elan and t % 0.8 < 0.4 and not any(r.touche == self.elan and r.stricte for r in self.raisons):

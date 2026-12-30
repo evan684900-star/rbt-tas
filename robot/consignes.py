@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from . import ecrit, experts, infos, missions, sessions, souvenirs
+from . import carte, ecrit, experts, infos, missions, sessions, souvenirs
 from .objets import _simple
 from .touches import CLICS, TOUCHES, etiquette
 
@@ -87,6 +87,9 @@ _APPUI = 3            # images pendant lesquelles une touche demandée reste enf
 _FOIS = 0.4           # secondes pour un appui et son relâchement, quand il en faut plusieurs
 _FRAICHE = 8.0        # secondes pendant lesquelles une lecture de l'écran reste valable
 _DISPARU = 2.5        # secondes sans voir un texte avant de le croire parti : une lecture peut le rater
+_PIECE = 0.8             # ressemblance au-delà de laquelle c'est la même pièce
+_VOISIN = 0.45           # écart de forme en dessous duquel un écran inconnu est de la même famille qu'un écran expliqué
+_BOUTON = 0.6            # ressemblance du bouton montré par le joueur
 _LASSE = 20.0            # secondes au même endroit avant de ne plus croire à la réponse du joueur
 _COINCE = 1.5         # secondes à marcher sans que l'image change
 _ENTRE_APPUIS = 1.0   # secondes entre deux appuis tant que la condition dure
@@ -656,8 +659,15 @@ def dans_un_lieu(ligne, lieu, connues=None):
     t = re.sub(r"^(?:(?:tu dois|il faut|faut|tu peux|dois|que tu) )+", "", t)
     if not t:
         return "Dis-moi quoi faire, par exemple « appuie sur E »."
-    r = _decoder(_faire(t, {"info": lieu, "signe": "lieu"}, connues), textes)
-    r = [_verifier(x) for x in (r if isinstance(r, list) else [r])]
+    r = []
+    for m in re.split(r",? (?:puis|et puis|et|en meme temps que|tout en|en)(?: de)? (?=[a-z'])", t):
+        m = re.sub(r"^(saut|avan[c]|recul|cour|attaqu)(?:e?ant)$", lambda x: {"cour": "cours"}.get(x[1], x[1] + "e"), m)
+        x = _decoder(_faire(m, {"info": lieu, "signe": "lieu"}, connues), textes)
+        r += [_verifier(y) for y in (x if isinstance(x, list) else [x])]
+    if any(isinstance(x, str) for x in r):      # « et » faisait partie de la phrase
+        x = _decoder(_faire(t, {"info": lieu, "signe": "lieu"}, connues), textes)
+        x = [_verifier(y) for y in (x if isinstance(x, list) else [x])]
+        r = r if any(isinstance(y, str) for y in x) else x
     return next((x for x in r if isinstance(x, str)), r)
 
 
@@ -860,11 +870,23 @@ def sauver(jeu, texte):
     f.write_text(texte, encoding="utf8")
 
 
+def decoupe(image, point, cote=32):
+    """Le petit carré d'image autour d'un point, normalisé, ou None s'il est uni."""
+    l, h = image.size
+    c = max(8, round(0.07 * l))
+    x, y = (min(max(round(p * n - c / 2), 0), max(0, n - c)) for p, n in zip(point, (l, h)))
+    a = np.asarray(image.crop((x, y, x + c, y + c)).convert("L").resize((cote, cote)), np.float32)
+    return (a - a.mean()) / a.std() if a.std() > 4 else None
+
+
 class Consignes:
     """Corrige les touches choisies par le robot. `arret` se remplit s'il doit s'arrêter."""
 
     def __init__(self, regles, marche=("Q", "D")):
         self.vus = {}           # endroit -> (depuis quand il est à l'écran, dernière fois)
+        self.pieces = {}        # endroit -> empreinte de la pièce, quand la réponse est d'aller quelque part
+        self.boutons = {}       # endroit -> (point, image de ce qu'il y a là), quand la réponse est un clic
+        self.perdu, self.photo = False, None    # renseignés par le moteur : écran jamais montré, et capture entière
         self.lieux, self.ici = {}, None     # endroits dont le joueur a parlé (voir questions.py), et ceux que montre l'écran
         self.paires = [marche, ("GAUCHE", "DROITE")]
         self.paire = marche     # dernières touches de déplacement utilisées
@@ -945,11 +967,26 @@ class Consignes:
             self.trouves[texte] = ecrit.trouver(texte, self.lecture)
         return self.trouves[texte]
 
-    def _endroits(self, r, maintenant):
+    def _bouton_la(self, n):
+        """Ce que le joueur a montré du doigt est-il toujours au même endroit ?"""
+        point, motif = self.boutons[n]
+        if self.photo is None:
+            return False
+        ici = decoupe(self.photo, point)
+        return ici is not None and float((ici * motif).mean()) >= _BOUTON
+
+    def _endroits(self, image, r, maintenant):
         """Les endroits connus que montre l'écran. Si la réponse n'y change rien depuis longtemps, le robot reprend la main."""
-        ici = set()
-        for n, v in self.lieux.items():
-            if 1 - v @ r <= souvenirs.PAREIL:
+        ici, vus = set(), {n for n, v in self.lieux.items() if 1 - v @ r <= souvenirs.PAREIL}
+        if self.pieces:     # pour aller à droite, peu importe que la caméra ait un peu bougé
+            vus |= {n for n, s in zip(self.pieces, carte.ressemblances(image, np.stack(list(self.pieces.values())))) if s >= _PIECE}
+        if not vus and self.perdu:      # perdu devant un écran voisin, comme un autre onglet du même menu : la réponse la plus proche
+            for ecart, n in sorted((1 - v @ r, n) for n, v in self.lieux.items()):
+                if ecart <= _VOISIN and (n not in self.boutons or self._bouton_la(n)):
+                    vus = {n}
+                    break
+        for n in self.lieux:
+            if n in vus:
                 debut, derniere = self.vus.get(n, (maintenant, maintenant))
                 if maintenant - derniere > 5:       # il en était parti
                     debut = maintenant
@@ -1009,7 +1046,7 @@ class Consignes:
         self.gestes, self.coince = set(touches), self._bloque(touches, image, maintenant)
         if self.lieux:
             r = None if image is None else souvenirs.forme(image)
-            self.ici = None if r is None else self._endroits(r, maintenant)
+            self.ici = None if r is None else self._endroits(image, r, maintenant)
         self.debut = maintenant if self.debut is None else self.debut
         for g, d in self.paires:
             if (g in touches) != (d in touches):

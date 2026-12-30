@@ -113,7 +113,8 @@ Quand il joue, il s'en sert pour :
 - penser à un geste que tu fais presque à chaque fois, et abandonner après trois essais sans effet ;
 - aller au bout d'une action longue, comme un soin ;
 - arrêter de répéter la même touche devant le même écran ;
-- repartir s'il campe au même endroit, ou entre deux endroits, bien plus longtemps que toi.
+- repartir s'il campe au même endroit, ou entre deux endroits, bien plus longtemps que toi ;
+- essayer tes autres touches si marcher ne le débloque pas, par exemple dans un menu.
 
 Pendant qu'il joue, la ligne sous l'aperçu dit ce qu'il pense, et le message de fin compte ses corrections. Il explore mieux
 grâce à ça, mais il ne se bat pas mieux pour autant : pour les combats, montre-lui plus de parties.
@@ -138,7 +139,9 @@ Quand il a fini de jouer, il te demande ce qu'il n'a pas compris, avec l'image d
 questions au plus par partie.
 
 Réponds avec tes mots (`appuie sur E`, `saute`, `attends`) ou clique sur l'image là où il doit cliquer. Il s'en sert dès la partie
-suivante, sans nouvel entraînement, quand il revoit **le même endroit**. Si ta réponse ne le débloque pas, il te le redemande.
+suivante, sans nouvel entraînement, quand il revoit **le même endroit**. Pour une direction (`va à droite en sautant`), il lui
+suffit de reconnaître la pièce. Et s'il est perdu devant un écran très proche, comme un autre onglet du même menu, il se sert de
+la réponse la plus ressemblante. Si tu as montré un bouton du doigt, il vérifie qu'il est toujours là avant de cliquer. Si ta réponse ne le débloque pas, il te le redemande.
 Tu retrouves tout avec le bouton **Mes réponses**, où tu peux aussi lui en faire oublier une.
 
 ### Les jeux de combat et les duels
