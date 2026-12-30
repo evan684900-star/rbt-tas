@@ -1,6 +1,7 @@
 """Le réseau de neurones : apprend par imitation quelles touches presser selon l'écran."""
 import math
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from . import infos, sessions
+from . import infos, progression, sessions
 from .touches import CLICS, OPPOSEES
 
 PILE = 4            # le réseau voit 4 images d'affilée, pour percevoir le mouvement
@@ -20,6 +21,8 @@ MIN_IMAGES = 450    # environ 30 s de jeu
 MIN_APPUIS = 2
 POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
+RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
+SAUVEGARDE = 60     # secondes entre deux sauvegardes d'un entraînement en cours
 COEURS = torch.get_num_threads()
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -53,6 +56,7 @@ class Reseau(nn.Sequential):
 
 
 reseau = Reseau
+SORTIE = ("10.weight", "10.bias")       # la dernière couche : une sortie par touche
 NB_TRAITS = 5
 FIGER = 0.4         # part des exemples d'entraînement montrés sans historique
 MEMOIRE = 0.7       # part des images d'avant dans le choix du point visé : la main ne tremble pas
@@ -135,6 +139,13 @@ def indices_pile(segments):
     return np.stack([np.maximum(np.arange(n) - k, debut) for k in range(PILE - 1, -1, -1)], axis=1)
 
 
+def _debuts(*marques):
+    """Pour chaque image, le début de la suite d'images où aucune de ces marques ne change."""
+    m = np.stack(marques, axis=1)
+    rupture = np.concatenate([[True], (m[1:] != m[:-1]).any(axis=1)])
+    return np.maximum.accumulate(np.where(rupture, np.arange(len(m)), 0))
+
+
 def _f1(proba, vrai, seuil):
     pred = proba >= seuil
     vp = (pred & vrai).sum()
@@ -209,7 +220,7 @@ def charger_exemples(jeu):
         raise DonneesInsuffisantes("Je n'ai vu presque aucune touche. Joue dans la fenêtre du jeu, au clavier ou avec une "
                                    "manette réglée dans « Ma manette ».")
 
-    images, touches, piles, controle, poids, lues, souris = [], [], [], [], [], [], []
+    images, touches, piles, controle, poids, lues, souris, blocs = [], [], [], [], [], [], [], []
     noms_infos = infos.noms_utiles(jeu)
     ecartees = 0
     base = 0
@@ -233,6 +244,7 @@ def charger_exemples(jeu):
                     if noms_infos else np.zeros((n, 0)))
         images.append(d["images"])
         touches.append(y)
+        blocs.append(base + _debuts(d["segments"], c, humain))
         piles.append(p + base)
         controle.append(c & humain)
         # Aucune image de contrôle, même dans la pile. Les corrections comptent plus :
@@ -243,12 +255,12 @@ def charger_exemples(jeu):
     return SimpleNamespace(
         noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),
         controle=np.concatenate(controle), poids=np.concatenate(poids), ecartees=ecartees,
-        noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris))
+        noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris), blocs=np.concatenate(blocs))
 
 
 class Cerveau:
     def __init__(self, noms, net, seuils, fidelite=0.0, images_vues=0, noms_infos=(), maxis=(),
-                 visee=None, precision=None, rythmes=None):
+                 visee=None, precision=None, rythmes=None, retard=0, notes=None, tetes=None):
         self.noms, self.net, self.seuils = noms, net.to(APPAREIL).eval(), seuils
         self.fidelite, self.images_vues = fidelite, images_vues
         self.noms_infos, self.maxis = list(noms_infos), list(maxis)
@@ -257,6 +269,9 @@ class Cerveau:
         # On les presse aussi souvent que le joueur dans la même situation.
         self.rythmes = rythmes or {}
         self.elan, self.reste = {}, {}
+        self.retard = retard        # temps de réaction du joueur, en images : le robot, lui, n'attend pas
+        self.notes = notes or {}    # {touche: (note de 0 à 1 ou None, appuis montrés)}
+        self.tetes = tetes          # sorties pour tous les retards, utiles seulement pour reprendre l'entraînement
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
@@ -274,9 +289,23 @@ class Cerveau:
     def chemin(jeu) -> Path:
         return sessions.dossier_jeu(jeu) / "cerveau.pt"
 
+    @staticmethod
+    def chemin_autre(jeu) -> Path:
+        """Le cerveau d'avant, ou celui qui a été écarté parce qu'il était moins bon."""
+        return sessions.dossier_jeu(jeu) / "cerveau_autre.pt"
+
     @classmethod
-    def charger(cls, jeu):
-        f = cls.chemin(jeu)
+    def echanger(cls, jeu):
+        """Reprend l'autre cerveau, et garde celui-ci de côté."""
+        a, b = cls.chemin(jeu), cls.chemin_autre(jeu)
+        tmp = a.with_suffix(".echange")
+        a.replace(tmp)
+        b.replace(a)
+        tmp.replace(b)
+
+    @classmethod
+    def charger(cls, jeu, autre=False):
+        f = cls.chemin_autre(jeu) if autre else cls.chemin(jeu)
         if not f.exists():
             return None
         d = torch.load(f, map_location="cpu", weights_only=True)
@@ -289,16 +318,16 @@ class Cerveau:
             visee.load_state_dict(d["visee"])
         return cls(d["noms"], net, np.array(d["seuils"], np.float32), d["fidelite"], d["images_vues"],
                    noms_infos, d.get("maxis", []), visee, d.get("precision"),
-                   d.get("rythmes"))
+                   d.get("rythmes"), d.get("retard", 0), d.get("notes"), d.get("tetes"))
 
-    def sauver(self, jeu):
-        f = self.chemin(jeu)
+    def sauver(self, jeu, autre=False):
+        f = self.chemin_autre(jeu) if autre else self.chemin(jeu)
         tmp = f.with_suffix(".tmp")
         torch.save({"noms": self.noms, "poids": self.net.state_dict(), "seuils": self.seuils.tolist(),
                     "fidelite": self.fidelite, "images_vues": self.images_vues,
                     "noms_infos": self.noms_infos, "maxis": self.maxis,
                     "visee": self.visee.state_dict() if self.visee else None, "precision": self.precision,
-                    "rythmes": self.rythmes}, tmp)
+                    "rythmes": self.rythmes, "retard": self.retard, "notes": self.notes, "tetes": self.tetes}, tmp)
         tmp.replace(f)
 
     @torch.inference_mode()
@@ -379,6 +408,63 @@ def _varier(x, marge=3):
     return x * (1 + 0.2 * contraste) + 0.1 * lumiere, decalage
 
 
+def _reaction(net, ex, i, noms_infos, maxis, suite, appareil):
+    """Le temps de réaction du joueur, en images : le retard auquel une image prédit le mieux ses changements de touches.
+
+    On juge sur une image seule : l'historique trahit le geste déjà commencé et ferait croire qu'il réagit sans délai.
+    """
+    k = ex.touches.shape[1]
+    pertes = []
+    for d in range(0, len(i), 256):
+        j = i[d:d + 256]
+        x = torch.from_numpy(ex.images[ex.piles[j][:, [-1] * PILE]]).to(appareil).float() / 255
+        t = torch.from_numpy(traits(ex.lues[j], maxis)).to(appareil) if noms_infos else None
+        y = torch.from_numpy(ex.touches[suite[j]]).to(appareil).float()     # (n, retards, touches)
+        pertes.append(nn.functional.binary_cross_entropy_with_logits(net(x, t).view(-1, RETARDS, k), y, reduction="none").sum(2).cpu().numpy())
+    pertes = np.concatenate(pertes)
+    change = (ex.touches[suite[i]] != ex.touches[np.maximum(suite[i] - 1, 0)]).any(axis=2)
+    if change.sum(axis=0).min() < 10:
+        return 0
+    # Autour des changements de touches : le reste du temps, tous les retards se valent.
+    pres = np.stack([np.convolve(c, np.ones(5), "same") > 0 for c in change.T], axis=1).any(axis=1)
+    m = pertes[pres].mean(axis=0)
+    meilleur = int(m.argmin())
+    return meilleur if m[meilleur] < 0.97 * m[0] else 0
+
+
+def _reprise(jeu):
+    return sessions.dossier_jeu(jeu) / "entrainement.pt"
+
+
+def en_pause(jeu):
+    """Part déjà faite d'un entraînement interrompu, ou None."""
+    try:
+        return float(torch.load(_reprise(jeu), map_location="cpu", weights_only=True)["part"])
+    except Exception:       # absent ou abîmé : on repart simplement de zéro
+        return None
+
+
+def _noter(cerveau, ex, i_ctl, cible):
+    """Règle les seuils et note chaque touche sur les passages de contrôle. Renvoie (seuils, notes)."""
+    proba = np.concatenate([cerveau.probabilites(ex.images[ex.piles[i_ctl[d:d + 256]]], ex.lues[i_ctl[d:d + 256]])
+                            for d in range(0, len(i_ctl), 256)])
+    return _regler_seuils(proba, ex.touches[cible[i_ctl]] > 0)
+
+
+def _note_ancien(ancien, ex, i_ctl, cible):
+    """Note de l'ancien cerveau sur les mêmes passages, qu'il n'a jamais étudiés non plus. Une touche inconnue vaut 0."""
+    if ancien.noms_infos != ex.noms_infos:
+        return None
+    notes = np.zeros(len(ex.noms))
+    communs = [k for k, nom in enumerate(ex.noms) if nom in ancien.noms]
+    proba = np.concatenate([ancien.probabilites(ex.images[ex.piles[i_ctl[d:d + 256]]], ex.lues[i_ctl[d:d + 256]])
+                            for d in range(0, len(i_ctl), 256)])
+    if communs:
+        notes[communs] = _regler_seuils(proba[:, [ancien.noms.index(ex.noms[k]) for k in communs]],
+                                        ex.touches[cible[i_ctl]][:, communs] > 0)[1]
+    return notes
+
+
 def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
     """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
     torch.set_num_threads(COEURS)
@@ -388,22 +474,31 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     i_app, i_ctl = np.flatnonzero(poids), np.flatnonzero(controle)
     tirage = poids[i_app] / poids[i_app].sum()
     ancien = Cerveau.charger(jeu)
-    net = reseau(len(noms), len(noms_infos))
-    if ancien and ancien.noms == noms and ancien.noms_infos == noms_infos:
-        net.load_state_dict(ancien.net.state_dict())  # on reprend là où on en était
+    # Une sortie par touche et par retard possible : le bon retard se choisit à la fin, sans rien réapprendre.
+    k = len(noms)
+    net = reseau(k * RETARDS, len(noms_infos))
+    if ancien and ancien.noms == noms and ancien.noms_infos == noms_infos:      # on reprend là où on en était
+        poids_net = dict(ancien.net.state_dict())
+        poids_net.update(ancien.tetes or {c: torch.cat([poids_net[c]] * RETARDS) for c in SORTIE})
+        net.load_state_dict(poids_net)
+    net = net.to(APPAREIL, memory_format=torch.channels_last)
+    # suite[i, d] : l'image d pas plus loin dans la même partie. fin[i] : assez de suite pour y lire une réaction.
+    n = len(touches)
+    memes = np.stack([(np.minimum(np.arange(n) + d, n - 1) == np.arange(n) + d) & (np.roll(ex.blocs, -d) == ex.blocs) for d in range(RETARDS)], axis=1)
+    suite = np.arange(n)[:, None] + np.maximum.accumulate(memes * np.arange(RETARDS), axis=1)
     maxis = [float(np.percentile(c[np.isfinite(c)], 98)) if np.isfinite(c).any() else 1.0 for c in lues.T]
-    cerveau = Cerveau(noms, net, np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis,
+    cerveau = Cerveau(noms, reseau(k, len(noms_infos)), np.full(len(noms), 0.5, np.float32), noms_infos=noms_infos, maxis=maxis,
                       images_vues=sum(s["images_humaines"] for s in sessions.lister(jeu)))
 
     # La souris ne s'apprend que si le joueur s'en est vraiment servi.
     vise = np.isfinite(ex.souris).all(axis=1)
-    clics = [k for k, nom in enumerate(noms) if nom in CLICS]
+    clics = [j for j, nom in enumerate(noms) if nom in CLICS]
     clique = touches[:, clics].any(axis=1)
     # Une souris posée là par hasard n'apprend rien : seuls comptent ses mouvements et l'approche d'un clic.
     pas_souris = np.hypot(*np.diff(ex.souris, axis=0, prepend=ex.souris[:1]).T)
     utile = np.nan_to_num(pas_souris) > 0.002
-    for k in range(8):
-        utile[:len(utile) - k] |= clique[k:]
+    for j in range(8):
+        utile[:len(utile) - j] |= clique[j:]
     poids_visee = poids * (vise & utile) * (1 + 2 * clique)
     i_vise = np.flatnonzero(poids_visee)
     bouge = ex.souris[vise & (poids > 0)]
@@ -413,22 +508,48 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
 
     freq = touches[i_app].mean(axis=0)
     equilibre = np.clip((1 - freq) / np.maximum(freq, 1e-3), 1, 3)
-    perte = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(equilibre, dtype=torch.float32, device=APPAREIL))
+    perte = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(np.tile(equilibre, RETARDS), dtype=torch.float32, device=APPAREIL))
     opt = torch.optim.AdamW([*net.parameters(), *(cerveau.visee.parameters() if cerveau.visee else [])], lr=LR, weight_decay=1e-2)
     hasard = np.random.default_rng()
     # Peu d'images demandent quand même beaucoup de pas : trop court, le robot
     # semble fidèle sur le papier mais joue très mal.
     pas = pas or int(np.clip(len(i_app), 1500, 8000))
-    depart, fait, part = time.monotonic(), 0, 0.0
+    depart, fait, part, deja = time.monotonic(), 0, 0.0, 0.0
+    # Un entraînement interrompu (F8, PC éteint) repart d'où il en était, si les parties n'ont pas changé.
+    signature = [noms, list(noms_infos), n, int(touches.sum()), int((poids > 0).sum()), pas, bool(cerveau.visee), RETARDS]
+    fichier = _reprise(jeu)
+    if fichier.exists():
+        try:
+            d = torch.load(fichier, map_location=APPAREIL, weights_only=True)
+            if d["signature"] == signature:
+                net.load_state_dict(d["net"])
+                if cerveau.visee:
+                    cerveau.visee.load_state_dict(d["visee"])
+                opt.load_state_dict(d["opt"])
+                fait, deja, part = d["fait"], d["secondes"], d["part"]
+        except Exception:
+            pass        # fichier abîmé : on repart de zéro
+
+    def mettre_en_pause():
+        tmp = fichier.with_suffix(".tmp")
+        torch.save({"signature": signature, "net": net.state_dict(), "visee": cerveau.visee.state_dict() if cerveau.visee else None,
+                    "opt": opt.state_dict(), "fait": fait, "part": part, "secondes": deja + time.monotonic() - depart}, tmp)
+        tmp.replace(fichier)
+
     net.train()
+    sauve = depart
     while part < 1:
         if stop():
+            mettre_en_pause()
             return None
+        if time.monotonic() - sauve > SAUVEGARDE:
+            mettre_en_pause()
+            sauve = time.monotonic()
         for g in opt.param_groups:  # montée rapide puis descente douce
             g["lr"] = LR * min(part / 0.1 + 0.05, 0.5 + 0.5 * math.cos(math.pi * part))
         idx = hasard.choice(i_app, LOT, p=tirage)
         x = torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255
-        y = torch.from_numpy(touches[idx]).to(APPAREIL).float()
+        y = torch.from_numpy(touches[suite[idx]]).to(APPAREIL).float().flatten(1)
         t = None
         if noms_infos:
             # Parfois sans l'info : il doit savoir s'en passer si elle est cachée ou mal lue.
@@ -439,7 +560,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         fige = torch.rand(LOT, device=APPAREIL) < FIGER
         x[fige] = x[fige, -1:].expand(-1, PILE, -1, -1)
         opt.zero_grad()
-        total = perte(net(_varier(x)[0], t), y)
+        total = perte(net(_varier(x)[0].contiguous(memory_format=torch.channels_last), t), y)
         if cerveau.visee:
             idx = hasard.choice(i_vise, LOT, p=tirage_visee)
             x, decalage = _varier(torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255, marge=10)
@@ -448,19 +569,38 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         total.backward()
         opt.step()
         fait += 1
-        part = max(fait / pas, (time.monotonic() - depart) / max_secondes)
+        part = max(fait / pas, (deja + time.monotonic() - depart) / max_secondes)
         progres(min(part, 1))
 
     net.eval()
+    retard = 0
+    with torch.inference_mode():
+        if len(i_ctl):
+            retard = _reaction(net, ex, i_ctl, noms_infos, maxis, suite, APPAREIL)
+    cible = suite[:, retard]
+    etat = {c: v.detach().cpu() for c, v in net.state_dict().items()}
+    cerveau.tetes = {c: etat[c].clone() for c in SORTIE}
+    etat.update({c: etat[c][retard * k: (retard + 1) * k].clone() for c in SORTIE})
+    cerveau.net.load_state_dict(etat)
+    cerveau.net.eval()
+    cerveau.retard = retard
+    vus = touches * (poids > 0)[:, None]
+    appuis = ((vus[1:] > 0) & (vus[:-1] == 0)).sum(axis=0)
+    cerveau.notes = {nom: (None, int(a)) for nom, a in zip(noms, appuis)}
+    cerveau.meilleur = True
     if len(i_ctl):
-        proba = np.concatenate([cerveau.probabilites(images[piles[i_ctl[d:d + 256]]], lues[i_ctl[d:d + 256]])
-                                for d in range(0, len(i_ctl), 256)])
-        cerveau.seuils, notes = _regler_seuils(proba, touches[i_ctl] > 0)
+        cerveau.seuils, notes = _noter(cerveau, ex, i_ctl, cible)
         # Les clics au rythme du joueur n'ont pas à tomber pile sur les siens : ils ne comptent pas dans la note.
         nettes = notes[notes >= PREVISIBLE]
         cerveau.fidelite = float(nettes.mean()) if len(nettes) else None
-        cerveau.rythmes = {nom: (_duree_appui(touches[:, k] > 0), float(equilibre[k]))
-                           for k, nom in enumerate(noms) if notes[k] < PREVISIBLE}
+        cerveau.rythmes = {nom: (_duree_appui(touches[:, j] > 0), float(equilibre[j]))
+                           for j, nom in enumerate(noms) if notes[j] < PREVISIBLE}
+        cerveau.notes = {nom: (None if np.isnan(v) else round(float(v), 3), int(a)) for nom, v, a in zip(noms, notes, appuis)}
+        avant = _note_ancien(ancien, ex, i_ctl, cible) if ancien else None
+        if avant is not None:
+            compte = (notes >= PREVISIBLE) | (avant >= PREVISIBLE)
+            if compte.any():
+                cerveau.meilleur = float(np.nanmean(notes[compte])) >= float(np.nanmean(avant[compte])) - 0.03
     if cerveau.visee:
         cerveau.visee.eval()
         i = np.flatnonzero(controle & vise)
@@ -471,5 +611,14 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             cerveau.precision = float(np.median(np.hypot(*(vues - ex.souris[i]).T)))
     cerveau.ecartees = ex.ecartees
     cerveau.coups = sum(c["humain"] for s in sessions.lister(jeu) for c in s["coups"] or [])
-    cerveau.sauver(jeu)
+    if ancien:
+        if cerveau.meilleur:
+            ancien.sauver(jeu, autre=True)
+        else:       # l'ancien reste aux commandes, mais il a eu sa chance sur les nouvelles parties
+            ancien.images_vues = cerveau.images_vues
+            ancien.sauver(jeu)
+    cerveau.sauver(jeu, autre=not cerveau.meilleur)
+    fichier.unlink(missing_ok=True)
+    progression.noter(jeu, date=datetime.now().isoformat(timespec="seconds"), duree=round(deja + time.monotonic() - depart),
+                      images=cerveau.images_vues, fidelite=cerveau.fidelite, garde=cerveau.meilleur)
     return cerveau

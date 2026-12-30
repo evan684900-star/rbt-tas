@@ -129,6 +129,76 @@ class Chronologie(_Graphique):
             p.drawEllipse(q, 5, 5)
 
 
+class Evolution(_Graphique):
+    """Une mesure, partie après partie : un point par partie, une couleur par joueur."""
+    GAUCHE, BAS, HAUT, DROITE, MAXI = 44, 22, 32, 14, 30
+
+    def __init__(self):
+        super().__init__()
+        self.series, self.unite = {}, ""
+        self.setMinimumHeight(170)
+
+    def montrer(self, series, unite):
+        """series : {auteur: [(date, valeur)]}. Seules les 30 dernières parties de chacun sont montrées."""
+        self.series, self.unite = {a: s[-self.MAXI:] for a, s in series.items() if s}, unite
+        self.survol = None
+        self.update()
+
+    def _points(self):
+        dates = sorted({d for s in self.series.values() for d, _ in s})
+        z = QRectF(self.GAUCHE, self.HAUT, self.width() - self.GAUCHE - self.DROITE, self.height() - self.HAUT - self.BAS)
+        maxi = max((v for s in self.series.values() for _, v in s), default=0)
+        pas = _pas_rond(max(maxi, 0.01))
+        haut = max(pas, math.ceil(maxi / pas) * pas)
+        x = {d: z.left() + (z.width() * i / (len(dates) - 1) if len(dates) > 1 else z.width() / 2) for i, d in enumerate(dates)}
+        return z, pas, haut, {a: [QPointF(x[d], z.bottom() - max(v, 0) / haut * z.height()) for d, v in s]
+                              for a, s in self.series.items()}
+
+    def mouseMoveEvent(self, e):
+        points = self._points()[3]
+        pres = [((q - e.position()).manhattanLength(), a, i) for a, s in points.items() for i, q in enumerate(s)]
+        self.survol = min(pres)[1:] if pres and min(pres)[0] < 40 else None
+        if self.survol:
+            a, i = self.survol
+            d, v = self.series[a][i]
+            QToolTip.showText(e.globalPosition().toPoint(), f"{NOM[a]}, le {d[8:10]}/{d[5:7]} à {d[11:16]}\n{nombre(v, 1)} {self.unite}", self)
+        self.update()
+
+    def paintEvent(self, _):
+        p = self._peintre()
+        if not self.series:
+            return
+        z, pas, haut, points = self._points()
+        for k in range(round(haut / pas) + 1):
+            y = z.bottom() - k * pas / haut * z.height()
+            p.setPen(QPen(BASE if k == 0 else GRILLE_, 1))
+            p.drawLine(QPointF(z.left(), y), QPointF(z.right(), y))
+            p.setPen(ENCRE2)
+            p.drawText(QRectF(0, y - 9, self.GAUCHE - 8, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       nombre(k * pas, 0 if pas >= 1 else 1 if pas >= 0.1 else 2))
+        p.drawText(QRectF(z.left(), z.bottom() + 4, 160, 18), Qt.AlignmentFlag.AlignLeft, "Plus anciennes")
+        p.drawText(QRectF(z.right() - 160, z.bottom() + 4, 160, 18), Qt.AlignmentFlag.AlignRight, "Plus récentes")
+        x = 0
+        for a, s in points.items():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(COULEUR[a])
+            p.drawEllipse(QPointF(x + 5, 10), 5, 5)
+            p.setPen(ENCRE2)
+            p.drawText(QPointF(x + 16, 15), NOM[a])
+            x += 80
+            ligne = QPainterPath(s[0])
+            for q in s[1:]:
+                ligne.lineTo(q)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(COULEUR[a], 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(ligne)
+            for i, q in enumerate(s):
+                p.setPen(QPen(SURFACE, 2))
+                p.setBrush(COULEUR[a])
+                r = 7 if self.survol == (a, i) else 5
+                p.drawEllipse(q, r, r)
+
+
 class BarresTouches(_Graphique):
     """Temps de maintien de chaque touche, une barre par joueur."""
     LIGNE_1, LIGNE_2, EPAISSEUR, LEGENDE = 30, 42, 14, 26

@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from . import consignes, experts, garde, infos, manette, raisons, sessions
-from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, entrainer
+from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
 from .vie import coups
@@ -122,18 +122,26 @@ class Moteur:
     def _apprendre(self, jeu):
         e = self.etat
 
-        debut = time.monotonic()
+        debut, depart = time.monotonic(), []
 
         def progres(part):
             e.progres = part
             passe = time.monotonic() - debut
-            if passe > 5 and part > 0:
-                e.reste = passe * (1 - part) / part
+            if not depart:          # un entraînement repris ne part pas de zéro
+                depart.append(part)
+            if passe > 5 and part > depart[0]:
+                e.reste = passe * (1 - part) / (part - depart[0])
 
         c = entrainer(jeu, progres, self._stop.is_set)
         trouvees = [] if c is None else raisons.comprendre(jeu, self._stop.is_set)
-        e.message = ("Entraînement arrêté, je garde mon ancien cerveau." if c is None else
-                     "J'ai appris !" + ("" if c.fidelite is None else f" Fidélité à ton style : {c.fidelite * 100:.0f} %.")
+        if c is None:
+            part = en_pause(jeu)
+            e.message = (f"Entraînement en pause à {part * 100:.0f} %. Clique sur « Entraîne-toi » pour le reprendre là."
+                         if part else "Entraînement arrêté.")
+            return
+        e.message = (("J'ai appris !" if c.meilleur else "Mon ancien cerveau reste meilleur sur les passages de contrôle : je le garde.")
+                     + ("" if c.fidelite is None else f" Fidélité à ton style : {c.fidelite * 100:.0f} %." if c.meilleur else "")
+                     + (f" Tu réagis en {c.retard / IPS:.2f} s environ, j'en tiens compte.".replace(".", ",", 1) if c.retard else "")
                      + (f" J'ai écarté {c.ecartees / IPS:.0f} s de ratés." if c.ecartees else "")
                      + (f" Je vise à {c.precision * 100:.0f} % de l'écran près." if c.precision is not None else "")
                      + (f" Coups reçus étudiés : {c.coups}." if c.coups else "")

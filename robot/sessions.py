@@ -66,6 +66,10 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
                         noms_infos=np.array([z.nom for z, _ in infos], dtype=str),
                         infos=np.array([v for _, v in infos], np.float32).reshape(len(infos), len(images)),
                         **({} if vie is None else {"vie": vie, "vie_nombre": vie_nombre}))
+    if 0 < len(certitude) == (~humain).sum():
+        pleine = np.full(len(images), np.nan)
+        pleine[~humain] = certitude
+        certitude = pleine
     a = analyses.analyser(images, touches, temps, segments, noms, certitude, ips)
     a["infos"] = analyses.decrire_infos(infos, len(a["chrono_appuis"]))
     bons = humain & ~rates
@@ -104,6 +108,10 @@ def lister(jeu):
         a.setdefault("coups", None)
         a.setdefault("infos", [])
         a.setdefault("garde", False)
+        a.setdefault("ensemble", [])
+        a.setdefault("chrono_certitude", None)
+        for t in a["touches"]:
+            t.setdefault("duree", None)
         a["dossier"] = str(f.parent)
         resultat.append(a)
     return resultat

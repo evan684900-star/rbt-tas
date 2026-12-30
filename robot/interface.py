@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, recettes, raisons, sessions, stockage
+from . import analyses, consignes, experts, garde, infos, manette, maj, missions, objets, progression, recettes, raisons, sessions, stockage
 from .analyses import format_duree, nombre
-from .cerveau import Cerveau
-from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie
+from .cerveau import Cerveau, en_pause
+from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution
 from .moteur import IPS, Capteur, Moteur
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS, etiquette
@@ -953,6 +953,7 @@ class PageJouer(QWidget):
         self.a_etudier = texte("", "doux", True)
         self.c_apprendre.corps.addWidget(self.a_etudier)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
+        self.b_echanger = bouton("Reprendre l'autre cerveau", self.echanger_cerveau)
         self.c_jouer = Carte("3. Il joue", "F9 : corrige-le. F2 : oups. F8 : stop.")
         self.joueur = QComboBox()
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
@@ -962,6 +963,7 @@ class PageJouer(QWidget):
                      (self.c_jouer, self.b_jouer)):
             c.corps.addWidget(b)
             etapes.addWidget(c)
+        self.c_apprendre.corps.addWidget(self.b_echanger)
         self.b_stop = bouton("Arrêter (F8)", moteur.arreter, "stop")
         etapes.addWidget(self.b_stop)
         etapes.addStretch()
@@ -1028,9 +1030,13 @@ class PageJouer(QWidget):
                     t += f"\nFidélité à ton style : {c.fidelite * 100:.0f} %."
                 if c.images_vues < vues:
                     t += "\nDu nouveau l'attend : entraîne-le !"
+            part = en_pause(jeu)
+            if part:
+                t += f"\nEntraînement en pause à {part * 100:.0f} %."
         else:
             t = "Aucune partie à étudier pour l'instant."
         self.a_etudier.setText(t)
+        self.b_echanger.setVisible(self.a_un_cerveau and Cerveau.chemin_autre(jeu).exists())
         zones = infos.charger(jeu) if jeu else []
         connue = bool(jeu) and experts.connait_la_vie(jeu)
         if zones:
@@ -1067,6 +1073,7 @@ class PageJouer(QWidget):
         self.b_mission.setEnabled(libre and fen and jeu)
         self.b_recette.setEnabled(libre and fen and jeu)
         self.b_apprendre.setEnabled(libre and self.a_des_parties)
+        self.b_echanger.setEnabled(libre)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
         for w in (self.fenetres, self.jeu, self.b_actualiser, self.joueur):
@@ -1078,6 +1085,15 @@ class PageJouer(QWidget):
 
     def ecrire_consignes(self):
         DialogueConsignes(self.window(), self.nom_jeu()).exec()
+
+    def echanger_cerveau(self):
+        jeu = self.nom_jeu()
+        autre = Cerveau.charger(jeu, autre=True)
+        f = "" if autre.fidelite is None else f" (fidélité {autre.fidelite * 100:.0f} %)"
+        if QMessageBox.question(self, "Changer de cerveau", f"Remettre l'autre cerveau{f} aux commandes ? "
+                                "Celui d'aujourd'hui reste de côté, tu pourras le reprendre.") == QMessageBox.StandardButton.Yes:
+            Cerveau.echanger(jeu)
+            self.rafraichir()
 
     def voir_raisons(self):
         DialogueRaisons(self.window(), self.nom_jeu()).exec()
@@ -1260,6 +1276,108 @@ class GalerieCoups(QWidget):
             self.grille.addWidget(case, k // self.COLONNES, k % self.COLONNES)
 
 
+class VueProgression(QWidget):
+    """Tout le jeu d'un coup d'œil : quoi montrer au robot, sa progression, ce qu'il sait faire de chaque touche."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("page")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 24, 0)
+        v.setSpacing(14)
+        self.entete = texte("", "soustitre")
+        v.addWidget(self.entete)
+        ligne = QHBoxLayout()
+        ligne.setSpacing(14)
+        self.t = {k: Tuile(n) for k, n in (("montre", "Temps montré"), ("robot", "Temps joué par le robot"),
+                                          ("fidelite", "Fidélité à ton style"), ("retard", "Ton temps de réaction"))}
+        for t in self.t.values():
+            ligne.addWidget(t, 1)
+        v.addLayout(ligne)
+
+        c = Carte("Quoi me montrer ensuite")
+        self.conseils = texte("", "", True)
+        c.corps.addWidget(self.conseils)
+        v.addWidget(c)
+
+        self.c_courbes = Carte("D'une partie à l'autre", "Un point par partie d'au moins 10 secondes")
+        self.g_courbes = QGridLayout()
+        self.g_courbes.setSpacing(14)
+        self.g_courbes.setColumnStretch(0, 1)
+        self.g_courbes.setColumnStretch(1, 1)
+        self.c_courbes.corps.addLayout(self.g_courbes)
+        v.addWidget(self.c_courbes)
+
+        self.c_touches = Carte("Ce qu'il sait faire de chaque touche", "Vérifié sur des passages de tes parties qu'il n'a pas étudiés")
+        self.touches = self._table(["Touche", "Reproduite comme toi", "Appuis montrés", "Bilan"])
+        self.c_touches.corps.addWidget(self.touches)
+        v.addWidget(self.c_touches)
+
+        self.c_journal = Carte("Ses entraînements")
+        self.journal = self._table(["Date", "Durée", "Jeu étudié", "Fidélité", "Cerveau gardé"])
+        self.c_journal.corps.addWidget(self.journal)
+        v.addWidget(self.c_journal)
+        v.addStretch()
+
+    @staticmethod
+    def _table(titres):
+        t = QTableWidget(0, len(titres))
+        t.setHorizontalHeaderLabels(titres)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        t.verticalHeader().hide()
+        t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        return t
+
+    @staticmethod
+    def _remplir(table, lignes):
+        table.setRowCount(len(lignes))
+        for i, l in enumerate(lignes):
+            for j, x in enumerate(l):
+                table.setItem(i, j, QTableWidgetItem(x))
+        table.setFixedHeight(36 + 30 * len(lignes))
+
+    def montrer(self, jeu, liste):
+        cerveau = Cerveau.charger(jeu)
+        self.entete.setText(f"Progression sur {jeu}")
+        montre = sum(s["images_humaines"] / s["ips"] for s in liste)
+        self.t["montre"].valeur.setText(format_duree(montre))
+        self.t["robot"].valeur.setText(format_duree(sum(s["duree"] for s in liste if s["auteur"] == "robot" and not s["expert"] and not s["garde"])))
+        f = cerveau.fidelite if cerveau else None
+        self.t["fidelite"].valeur.setText("–" if f is None else f"{f * 100:.0f} %")
+        r = cerveau.retard if cerveau else None
+        self.t["retard"].setVisible(bool(r))
+        self.t["retard"].valeur.setText(f"{nombre((r or 0) / IPS, 2)} s")
+        vie = experts.connait_la_vie(jeu) or any(z.role == "vie" for z in infos.charger(jeu))
+        notes = cerveau.notes if cerveau else {}
+        self.conseils.setText("\n".join(f"{k}. {c}" for k, c in enumerate(
+            progression.conseils(liste, notes, cerveau.images_vues if cerveau else None, vie), 1)))
+        while self.g_courbes.count():
+            w = self.g_courbes.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        courbes = progression.courbes(liste)
+        self.c_courbes.setVisible(bool(courbes))
+        for k, (nom, series) in enumerate(courbes.items()):
+            case = QWidget()
+            c = QVBoxLayout(case)
+            c.setContentsMargins(0, 0, 0, 0)
+            c.addWidget(texte(nom))
+            g = Evolution()
+            g.montrer(series, "par minute")
+            c.addWidget(g)
+            self.g_courbes.addWidget(case, k // 2, k % 2)
+        self.c_touches.setVisible(bool(notes))
+        self._remplir(self.touches, [
+            [etiquette(n), "–" if note is None else f"{note * 100:.0f} %", str(appuis), progression.verdict(note, appuis)]
+            for n, (note, appuis) in sorted(notes.items(), key=lambda x: -(x[1][0] if x[1][0] is not None else -1))])
+        journal = progression.lire(jeu)[::-1][:10]
+        self.c_journal.setVisible(bool(journal))
+        self._remplir(self.journal, [
+            [f"{datetime.fromisoformat(e['date']):%d/%m/%Y à %H:%M}", format_duree(e["duree"]), format_duree(e["images"] / IPS),
+             "–" if e["fidelite"] is None else f"{e['fidelite'] * 100:.0f} %", "Le nouveau" if e["garde"] else "L'ancien, meilleur"]
+            for e in journal])
+
+
 class PageAnalyses(QWidget):
     def __init__(self):
         super().__init__()
@@ -1275,9 +1393,12 @@ class PageAnalyses(QWidget):
         self.jeux = QComboBox()
         self.jeux.currentTextChanged.connect(lambda _: self._charger_liste())
         gauche.addWidget(self.jeux)
+        self.b_progression = bouton("Voir sa progression", self.voir_progression, "principal")
+        gauche.addWidget(self.b_progression)
         self.liste = QListWidget()
         self.liste.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.liste.currentRowChanged.connect(self._montrer)
+        self.liste.itemClicked.connect(lambda i: self._montrer(self.liste.row(i)))
         gauche.addWidget(self.liste, 1)
         self.b_suppr = bouton("Supprimer cette session", self.supprimer)
         gauche.addWidget(self.b_suppr)
@@ -1332,6 +1453,10 @@ class PageAnalyses(QWidget):
         ligne.addWidget(rythme, 1)
         ligne.addWidget(action, 1)
         v.addLayout(ligne)
+        self.c_certitude = Carte("Ses hésitations", "Certitude du robot au fil de la partie, en %. Un creux : il ne savait pas quoi faire")
+        self.g_certitude = Chronologie("% de certitude")
+        self.c_certitude.corps.addWidget(self.g_certitude)
+        v.addWidget(self.c_certitude)
 
         touches = Carte("Touches utilisées")
         self.sous_touches = texte("", "doux", True)
@@ -1351,8 +1476,8 @@ class PageAnalyses(QWidget):
         detail = Carte()
         self.b_table = bouton("Voir le tableau des touches", self._basculer_table)
         detail.corps.addWidget(self.b_table, 0, Qt.AlignmentFlag.AlignLeft)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Touche", "Appuis", "Enfoncée (% du temps)"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Touche", "Appuis", "Enfoncée (% du temps)", "Durée d'un appui"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -1370,6 +1495,12 @@ class PageAnalyses(QWidget):
         self.vide.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pile = QStackedWidget()
         self.pile.addWidget(self.vide)
+        self.pile.addWidget(defile)
+        self.progression = VueProgression()
+        defile = QScrollArea()
+        defile.setWidgetResizable(True)
+        defile.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        defile.setWidget(self.progression)
         self.pile.addWidget(defile)
         h.addWidget(self.pile, 1)
 
@@ -1393,14 +1524,22 @@ class PageAnalyses(QWidget):
             self.liste.addItem(i)
         self.liste.blockSignals(False)
         self.b_suppr.setEnabled(bool(self.toutes))
+        self.b_progression.setEnabled(bool(self.toutes))
         self.pile.setCurrentIndex(1 if self.toutes else 0)
         if self.toutes:
             self.liste.setCurrentRow(0)
             self._montrer(0)
 
+    def voir_progression(self):
+        self.progression.montrer(self.jeux.currentText(), self.toutes)
+        self.pile.setCurrentIndex(2)
+        self.b_suppr.setEnabled(False)      # aucune session n'est affichée
+
     def _montrer(self, rang):
         if not 0 <= rang < len(self.toutes):
             return
+        self.pile.setCurrentIndex(1)
+        self.b_suppr.setEnabled(True)
         s = self.courante = self.toutes[rang]
         auteur = s["auteur"]
         autre = "robot" if auteur == "humain" else "humain"
@@ -1420,6 +1559,8 @@ class PageAnalyses(QWidget):
         self.remarques.setText("\n".join(analyses.remarques(s, autres)))
         self.g_appuis.montrer(s["chrono_appuis"], s["tranche_s"], auteur)
         self.g_mouvement.montrer(s["chrono_mouvement"], s["tranche_s"], auteur)
+        self.c_certitude.setVisible(bool(s["chrono_certitude"]))
+        self.g_certitude.montrer(s["chrono_certitude"] or [], s["tranche_s"], auteur)
         series = [(auteur, analyses.profil([s]))]
         if autres:
             series.append((autre, analyses.profil(autres)))
@@ -1430,7 +1571,8 @@ class PageAnalyses(QWidget):
         self.g_carte.montrer(s["carte"], str(Path(s["dossier"]) / "ecran.jpg"))
         self.table.setRowCount(len(s["touches"]))
         for i, t in enumerate(s["touches"]):
-            for j, x in enumerate((etiquette(t["nom"]), str(t["appuis"]), nombre(t["tenue"], 1))):
+            for j, x in enumerate((etiquette(t["nom"]), str(t["appuis"]), nombre(t["tenue"], 1),
+                                    "–" if t["duree"] is None else f"{nombre(t['duree'], 2)} s")):
                 self.table.setItem(i, j, QTableWidgetItem(x))
         self.table.setFixedHeight(36 + 30 * len(s["touches"]))
 

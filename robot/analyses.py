@@ -25,6 +25,34 @@ def _plus_longue_serie(masque, segments):
     return record
 
 
+def _chrono_certitude(certitude, tranche, nb):
+    """Certitude moyenne par tranche. Un trou (le joueur avait repris la main) garde la valeur d'avant."""
+    connus = np.isfinite(certitude)
+    if len(certitude) != len(tranche) or not connus.any():
+        return None
+    combien = np.bincount(tranche[connus], minlength=nb)
+    r, avant = np.bincount(tranche[connus], certitude[connus], nb) / np.maximum(combien, 1), certitude[connus][0]
+    for k in range(nb):
+        avant = r[k] = r[k] if combien[k] else avant
+    return [round(float(v) * 100, 1) for v in r]
+
+
+def _ensemble(tenues, noms, maxi=4):
+    """Les groupes de touches le plus souvent tenus en même temps : [(noms, % du temps)]."""
+    groupes, combien = np.unique(tenues[tenues.sum(axis=1) >= 2], axis=0, return_counts=True)
+    ordre = np.argsort(-combien, kind="stable")[:maxi]
+    return [([noms[j] for j in np.flatnonzero(groupes[k])], round(100 * float(combien[k]) / len(tenues), 1))
+            for k in ordre if combien[k] >= 0.01 * len(tenues)]
+
+
+def sans_coup(s):
+    """Plus longue période sans prendre de coup, en secondes. None si la vie n'était pas surveillée."""
+    if s["coups"] is None:
+        return None
+    bornes = [0.0, *(c["temps"] for c in s["coups"]), s["duree"]]
+    return max(b - a for a, b in zip(bornes, bornes[1:]))
+
+
 def analyser(images, touches, temps, segments, noms, certitude, ips):
     n = len(images)
     # Durée jouée : les pauses (fenêtre quittée) ne comptent pas.
@@ -53,7 +81,8 @@ def analyser(images, touches, temps, segments, noms, certitude, ips):
     par_minute = np.bincount(tranche, appuis.sum(axis=1), nb) / np.maximum(secondes, 1e-6) * 60
 
     usage = [{"nom": nom, "appuis": int(appuis[:, i].sum()),
-              "tenue": round(float(touches[:, i].mean() * 100), 1)}
+              "tenue": round(float(touches[:, i].mean() * 100), 1),
+              "duree": round(float(touches[:, i].sum() / max(appuis[:, i].sum(), 1) * duree / n), 2)}
              for i, nom in enumerate(noms) if touches[:, i].any()]
     usage.sort(key=lambda t: -t["tenue"])
 
@@ -65,8 +94,10 @@ def analyser(images, touches, temps, segments, noms, certitude, ips):
         "appuis_minute": round(float(appuis.sum() / duree * 60), 1),
         "temps_actif": round(float(actif.mean() * 100), 1),
         "pause_max": round(_plus_longue_serie(~actif, segments) * duree / n, 1),
-        "certitude": round(float(np.mean(certitude) * 100), 1) if len(certitude) else None,
+        "certitude": round(float(np.nanmean(certitude) * 100), 1) if np.isfinite(certitude).any() else None,
         "touches": usage,
+        "ensemble": _ensemble(touches > 0, noms),
+        "chrono_certitude": _chrono_certitude(np.asarray(certitude, float), tranche, nb),
         "tranche_s": round(duree / nb, 2),
         "chrono_appuis": [round(float(v), 1) for v in par_minute],
         "chrono_mouvement": [round(float(v), 2) for v in np.bincount(tranche, mouvement, nb) / images_par],
@@ -170,6 +201,7 @@ def _remarques_coups(s, autres):
     lui = coups_minute(autres)
     if lui is not None:
         r[0] = r[0][:-1] + (f", contre {nombre(lui, 1)} pour {'toi' if s['auteur'] == 'robot' else 'le robot'}.")
+    r.append(f"Meilleure série sans coup : {format_duree(sans_coup(s))}.")
     memes = {}
     for c in s["coups"]:
         cle = " + ".join(etiquette(t) for t in c["touches"][:2]) or "rien du tout"
@@ -196,6 +228,13 @@ def remarques(s, autres):
         return r + [f"{qui} n'a touché à rien. Contemplatif." if robot else "Tu n'as touché à rien. Contemplatif."]
     t = s["touches"][0]
     r.append(f"Touche préférée : {etiquette(t['nom'])}, enfoncée {nombre(t['tenue'])} % du temps.")
+    if s["ensemble"]:
+        noms, part = s["ensemble"][0]
+        r.append(f"Combinaison favorite : {' + '.join(etiquette(n) for n in noms)}, {nombre(part)} % du temps.")
+    h = s["chrono_certitude"]
+    if robot and h and len(h) >= 4 and min(h) < np.mean(h) - 5:
+        r.append(f"Moment où {'il' if qui == 'Le robot' else qui.lower()} hésite le plus : vers {format_duree(int(np.argmin(h)) * s['tranche_s'])}. "
+                 "Montre-lui ce passage.")
     c = s["chrono_appuis"]
     if len(c) >= 4 and max(c) > 0:
         i = int(np.argmax(c))
