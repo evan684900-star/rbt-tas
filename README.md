@@ -122,6 +122,33 @@ Pour l'aider, entoure ta vie et tes munitions avec **Montrer des infos à l'écr
 à l'écran, il ne peut pas la deviner. Il lui faut au moins 6 exemples du même geste. Il trouve des liens nets, il ne lit pas
 dans tes pensées : « j'explore pour trouver la sortie » reste hors de sa portée.
 
+### La carte dans sa tête
+
+Le robot retient les endroits que tu traverses et par où tu en sors. Quand il traîne quelque part plus longtemps que toi, il
+reprend ton chemin : il suit ta **dernière** sortie de chaque endroit, donc sans refaire tes détours. Si ça ne passe pas, il
+essaie autrement, puis fouille l'endroit. Arrivé au bout de ce que tu lui as montré, il explore tout seul.
+
+Pour lui donner un but, montre-lui donc une partie qui **va quelque part**. Dans un jeu à un seul écran, la carte ne sert pas.
+
+### Ses questions après une partie
+
+Quand il a fini de jouer, il te demande ce qu'il n'a pas compris, avec l'image du moment : un écran jamais vu, un endroit où il
+était coincé, des coups reçus au même endroit, une touche dont il ignore l'usage, ou une raison à confirmer. Il pose cinq
+questions au plus par partie.
+
+Réponds avec tes mots (`appuie sur E`, `saute`, `attends`) ou clique sur l'image là où il doit cliquer. Il s'en sert dès la partie
+suivante, sans nouvel entraînement, quand il revoit **le même endroit**. Si ta réponse ne le débloque pas, il te le redemande.
+Tu retrouves tout avec le bouton **Mes réponses**, où tu peux aussi lui en faire oublier une.
+
+### Les jeux de combat et les duels
+
+Avec **Montrer des infos à l'écran**, entoure ta vie, puis celle de ton adversaire (« Vie de l'adversaire »). Le robot repère
+alors les échanges qu'il gagne sans se faire toucher, et les ajoute à ses leçons au prochain entraînement. Un score marche aussi.
+Fais-le jouer quelques parties, clique sur **Entraîne-toi**, et recommence.
+
+C'est fait pour l'entraînement, les adversaires contrôlés par le jeu et les parties entre amis d'accord. En ligne contre de
+vrais joueurs, c'est de la triche et ton compte risque d'être banni.
+
 ### Quand il ne connaît pas
 
 Le robot n'a pas de base de données sur les jeux : il ne connaît que ce que tu lui as montré. Il compare donc chaque écran avec ceux

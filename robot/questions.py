@@ -4,8 +4,10 @@ parties/<jeu>/questions/ contient questions.json, et pour chaque endroit <id>.jp
 et <id>.png (la même en 84x84, pour reconnaître l'endroit la prochaine fois).
 """
 import json
+import shutil
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -164,11 +166,23 @@ def _sur_les_endroits(jeu, carnet, liste):
     return n_neuves
 
 
-def _sur_les_coups(session, regles, trouvees):
+def _sur_les_coups(jeu, session, regles, trouvees):
     if (not session or len(session["coups"] or []) < COUPS or any(c[1] == "coup" for r in regles for c in r.conditions)
             or any(r.genre == "coup" and not r.refusee for r in trouvees)):
         return None
-    return Question("coup", "coup", f"J'ai pris {len(session['coups'])} coups dans cette partie. Je fais quoi quand on me touche ?")
+    n, dossier = len(session["coups"]), Path(session["dossier"])
+    images = sessions.charger_donnees(dossier)["images"]
+    photos = [(images[min(c["image"], len(images) - 1)], c.get("capture")) for c in session["coups"]]
+    memes = [[p for p in photos if glisse(a, p[0]) >= VOISIN] for a, _ in photos[:60]]
+    pire = max(memes, key=len)
+    capture = next((c for _, c in pire if c and (dossier / c).exists()), None)
+    q = Question("coup", "coup", f"J'ai pris {n} coups dans cette partie. Je fais quoi quand on me touche ?")
+    if capture and len(pire) >= COUPS:
+        q.texte = f"J'ai pris {n} coups dans cette partie, dont {len(pire)} ici. Je fais quoi quand on me touche ?"
+        q.image = "coup.jpg"
+        _dossier(jeu).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(dossier / capture, _dossier(jeu) / q.image)
+    return q
 
 
 def _sur_une_raison(trouvees):
@@ -199,7 +213,7 @@ def preparer(jeu, carnet, dossier=None):
     session = next((s for s in sessions.lister(jeu) if s["dossier"] == str(dossier)), None) if dossier else None
     _sur_les_endroits(jeu, carnet, liste)
     deja = {q.id for q in liste}
-    autres = [_sur_les_coups(session, regles, trouvees), _sur_une_raison(
+    autres = [_sur_les_coups(jeu, session, regles, trouvees), _sur_une_raison(
         [r for r in trouvees if f"raison {r.cle}" not in deja]), _sur_une_touche(jeu, regles, liste)]
     for q in autres:
         if q and q.id not in deja and sum(x.etat == OUVERTE for x in liste) < MAXI:

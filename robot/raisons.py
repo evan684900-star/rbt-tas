@@ -451,6 +451,10 @@ class Reflexion:
         """La partie a repris ailleurs : l'écran d'avant ne compte plus."""
         self.vue, self.lieux, self.avant, self.sortie, self.vraies = None, Lieux(), set(), (0.0, None), {}
 
+    def occupe(self, t):
+        """Vrai pendant une action longue, comme se soigner : ce n'est pas le moment de bouger."""
+        return any(t < v[0] and self.raisons[k].tenir > 1 for k, v in self.rappel.items())
+
     def _etat(self, r, lues, t):
         """True, False, ou None si on ne sait pas. Près du seuil, on ne tranche pas."""
         if r.genre == "coup":

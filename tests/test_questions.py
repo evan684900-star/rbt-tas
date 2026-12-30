@@ -145,6 +145,17 @@ def test_les_coups():
     assert questions.preparer("Jeu", Carnet(), d) == 0
 
 
+def test_montrer_ou_il_prend_des_coups():
+    images = np.stack([LIEUX[0]] * 300 + [LIEUX[1]] * 150 + [LIEUX[2]] * 150)
+    vie = np.full(600, 1.0, np.float32)
+    for k in (60, 130, 200, 380, 520):
+        vie[k:] -= 0.12
+    vues = [(k, Image.new("RGB", (400, 225), (k % 250, 0, 0))) for k in (60, 130, 200, 380, 520)]
+    assert questions.preparer("Jeu", Carnet(), montrer(auteur="robot", vie=vie, images=images, vues=vues)) == 1
+    q = questions.ouvertes("Jeu")[0]
+    assert "5 coups dans cette partie, dont 3 ici" in q.texte and questions.capture("Jeu", q).size == (400, 225)
+
+
 def test_a_quoi_sert_cette_touche():
     montrer(touche="K")
     time.sleep(1.1)         # une session par seconde au plus : sa date est son nom

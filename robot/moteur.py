@@ -12,7 +12,7 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import consignes, ecrit, experts, garde, infos, manette, questions, raisons, sessions, souvenirs
+from . import carte, consignes, ecrit, experts, garde, infos, manette, questions, raisons, sessions, souvenirs
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -158,6 +158,9 @@ class Moteur:
             self.etat.message = "Je réfléchis à tes parties…"
             raisons.comprendre(jeu, self._stop.is_set)
             self.etat.message = ""
+        self.etat.message = "Je regarde ma carte…"
+        guide = carte.Guide.du_jeu(jeu, self._stop.is_set)
+        self.etat.message = ""
         cerveau.leger()
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
         memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
@@ -175,6 +178,7 @@ class Moteur:
             perdu = prudent = False
             if reprise or self.etat.main_humaine:
                 reflexion.reprendre()
+                guide.reprendre()
                 if memoire:
                     memoire.reprendre()
             elif memoire:
@@ -188,6 +192,9 @@ class Moteur:
                 t = time.perf_counter()
                 vie = next((z.nom for z, _ in self.etat.infos if z.role == "vie"), None)
                 touches = reflexion.appliquer(touches, petite, {z.nom: v for z, v in self.etat.infos}, t, vie)
+                if guide.actif and not reflexion.occupe(t):
+                    touches = guide.appliquer(touches, petite, t, t < reflexion.sortie[0])
+                    reflexion.pense = guide.pense or reflexion.pense
                 if reflexion.bilan["figes"] > vus["figes"]:
                     carnet.noter("bloque", image, petite)
                 if reflexion.bilan["boucles"] > vus["boucles"]:
@@ -202,7 +209,7 @@ class Moteur:
             return touches, certitude, vise
 
         self._obeir(fenetre, jeu, decider)
-        self.etat.message += reflexion.bilan_ecrit()
+        self.etat.message += reflexion.bilan_ecrit() + guide.bilan_ecrit()
         if self.etat.perdu >= 3:
             self.etat.message += f" J'étais perdu pendant {self.etat.perdu:.0f} s."
         if self.etat.derniere_session:

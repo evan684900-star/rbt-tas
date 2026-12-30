@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, questions, recettes, raisons, sessions, souvenirs, stockage
+from . import carte, analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, questions, recettes, raisons, sessions, souvenirs, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
@@ -193,7 +193,7 @@ def lecture(zone, valeur):
 
 class DialogueInfos(QDialog):
     """On entoure une info à l'écran, puis on lui dit ce que c'est."""
-    PROPOSITIONS = (("Ma vie", "vie"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
+    PROPOSITIONS = (("Ma vie", "vie"), ("Vie de l'adversaire", "ennemi"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
 
     def __init__(self, parent, image, zones):
         super().__init__(parent)
@@ -708,6 +708,10 @@ class DialogueRaisons(QDialog):
         v.addWidget(texte("Je compare tes appuis avec ta vie, tes infos à l'écran et les coups reçus. Quand je joue, je m'en sers "
                           "pour ne pas presser une touche pour rien et ne pas oublier un geste utile. Si je me trompe, dis-le-moi.",
                           "doux", True))
+        plan = carte.Carte.charger(jeu)
+        if plan.sorties:
+            v.addWidget(texte(f"Ma carte : {len(plan.vues)} endroits, et je sais par où tu es sorti de {len(plan.films)} d'entre eux. "
+                              "Quand je traîne quelque part, je reprends ton chemin.", "doux", True))
         self.cases = []
         for r in self.raisons:
             ligne, b = QHBoxLayout(), bouton("", lambda _=False, k=len(self.cases): self.basculer(k))
@@ -823,7 +827,7 @@ class DialogueQuestions(QDialog):
         self.reponse.setPlaceholderText({"touche": "recharger", "coup": "recule, esquive, saute…"}.get(
             q.genre, "appuie sur E, saute, attends, clique sur \"Continuer\"…"))
         self.reponse.returnPressed.connect(self.repondre)
-        if photo:
+        if photo and q.endroit:
             v.addWidget(texte("Écris ce que je dois faire, ou clique sur l'image si je dois cliquer là.", "doux", True))
             t = self._lire(photo)
             if t:
@@ -868,7 +872,7 @@ class DialogueQuestions(QDialog):
         self._donner(self.reponse.text())
 
     def _donner(self, dit):
-        point = self.image.point if self.image and not dit.strip() else None
+        point = self.image.point if self.image and self.q.endroit and not dit.strip() else None
         zones = infos.charger(self.jeu)
         if not any(z.role == "vie" for z in zones):     # le jeu peut avoir une barre de vie que le robot connaît déjà
             zones = [*zones, infos.Zone("Ma vie", "vie", "barre", (0, 0, 1, 1))]
