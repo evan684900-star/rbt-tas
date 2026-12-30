@@ -54,6 +54,23 @@ Il affiche aussitôt ce qu'il lit, pour que tu vérifies. Un nombre, une barre o
 La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, l'évolution de tes
 infos, le rythme, les touches utilisées, les zones animées de l'écran, et compare le robot à toi.
 
+### Voir s'il progresse
+
+Dans **Analyses** :
+
+- **Voir sa progression** : ses parties et ses entraînements au fil du temps, ses records, et **ce qui l'aiderait le
+  plus** (plus de jeu à étudier, une touche trop rare, une info à entourer…).
+- **Revoir cette partie** : l'écran tel que le robot le voit, avec les coups reçus. Tu peux y marquer un raté après
+  coup : **Début du raté**, avance, puis **Fin du raté**. Il ne le copiera pas au prochain entraînement.
+
+Ce qui se passe pendant l'entraînement :
+
+- **Il peut être coupé** : `F8` ou un PC éteint, et il reprend là où il en était, tant que tes parties n'ont pas changé.
+- **Il ne régresse pas en douce** : si le nouveau cerveau imite moins bien tes parties que l'ancien, l'ancien reste.
+  **Reprendre l'autre cerveau** permet de changer à la main.
+- **Il mesure ton temps de réaction** : tu appuies un peu après avoir vu. S'il en est sûr, il compense, pour ne pas
+  réagir en retard comme un humain.
+
 ### La garde
 
 Il surveille un endroit pendant que tu es absent, et tire sur les monstres que tu lui as montrés.
