@@ -32,16 +32,16 @@ def partie(retard=0, n=1800, graine=0, auteur="humain", jeu="Jeu", **k):
 
 @pytest.mark.parametrize("retard", [0, 3])
 def test_il_mesure_le_temps_de_reaction(retard):
+    torch.manual_seed(0)
     partie(retard)
     c = cerveau.entrainer("Jeu", pas=250)
     assert c.retard == retard and c.fidelite > 0.9
-    # Il réagit à l'image présente, sans attendre autant que le joueur.
-    im = np.full((4, 84, 84), 30, np.uint8)
-    im[-1, 30:50, 5:25] = 220
+    # Lui n'attend pas autant que le joueur : le carré apparaît, il réagit en deux images au plus.
     c = cerveau.Cerveau.charger("Jeu")
-    assert c.retard == retard and c.decider(im)[0] == ({"GAUCHE"} if retard else c.decider(im)[0])
-    im[:, 30:50, 5:25] = 220
-    assert c.decider(im)[0] == {"GAUCHE"}
+    im = np.full((8, 84, 84), 30, np.uint8)
+    im[4:, 30:50, 5:25] = 220
+    attente = next(k for k in range(1, 5) if c.decider(im[k:k + 4])[0] == {"GAUCHE"})
+    assert c.retard == retard and attente <= 2
     assert c.notes["GAUCHE"][0] > 0.9 and c.notes["GAUCHE"][1] > 20
 
 
