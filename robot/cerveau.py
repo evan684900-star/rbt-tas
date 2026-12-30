@@ -23,7 +23,6 @@ POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
 PREUVE = 2.5        # écart exigé, en marges d'erreur, pour croire qu'il a un temps de réaction
-ANTICIPER = 1       # le robot aussi a un délai : voir l'écran, décider et appuyer lui prend environ une image
 CHOISIR = 0.6       # moment de l'entraînement où le temps de réaction est choisi : la suite ne travaille que celui-là
 RELACHER = 3        # images pendant lesquelles une touche tenue trop longtemps est relâchée : le jeu doit le voir
 ASSEZ_APPUIS = 5    # il faut avoir vu ce nombre d'appuis pour savoir combien de temps le joueur tient une touche
@@ -587,7 +586,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     pas = pas or int(np.clip(len(i_app), 1500, 8000))
     depart, fait, part, deja, retard = time.monotonic(), 0, 0.0, 0.0, None
     # Un entraînement interrompu (F8, PC éteint) repart d'où il en était, si les parties n'ont pas changé.
-    signature = [noms, list(noms_infos), n, int(touches.sum()), int((poids > 0).sum()), pas, bool(cerveau.visee), RETARDS, CHOISIR, ANTICIPER]
+    signature = [noms, list(noms_infos), n, int(touches.sum()), int((poids > 0).sum()), pas, bool(cerveau.visee), RETARDS, CHOISIR]
     fichier = _reprise(jeu)
     if fichier.exists():
         try:
@@ -644,8 +643,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         if retard is None:
             total = perte(sortie, y)
         else:
-            d = min(retard + ANTICIPER, RETARDS - 1)
-            total = perte_choisie(sortie[:, d * k: (d + 1) * k], y[:, d * k: (d + 1) * k])
+            total = perte_choisie(sortie[:, retard * k: (retard + 1) * k], y[:, retard * k: (retard + 1) * k])
         if cerveau.visee:
             idx = hasard.choice(i_vise, LOT, p=tirage_visee)
             x, decalage = _varier(torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255, marge=10)
@@ -661,11 +659,10 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     if retard is None:
         retard = mesurer()
     net.eval()
-    avance = min(retard + ANTICIPER, RETARDS - 1)
-    cible = suite[:, avance]
+    cible = suite[:, retard]
     etat = {c: v.detach().cpu() for c, v in net.state_dict().items()}
     cerveau.tetes = {c: etat[c].clone() for c in SORTIE}
-    etat.update({c: etat[c][avance * k: (avance + 1) * k].clone() for c in SORTIE})
+    etat.update({c: etat[c][retard * k: (retard + 1) * k].clone() for c in SORTIE})
     cerveau.net.load_state_dict(etat)
     cerveau.net.eval()
     cerveau.retard = retard
