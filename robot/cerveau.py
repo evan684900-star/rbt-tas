@@ -189,6 +189,16 @@ def durees_appuis(tenue, segments):
     return fins - debuts
 
 
+def limite_appui(durees):
+    """Combien de temps tenir une touche, au plus : une fois et demie ses appuis habituels, sans dépasser le plus long.
+
+    Habituels = ceux où passent 90 % du temps d'appui. Un saut gardé une fois par mégarde n'y change rien, mais
+    l'accélérateur tenu une minute compte, même au milieu de cent petits coups.
+    """
+    d = np.sort(durees)
+    return int(min(d[-1], math.ceil(1.5 * d[np.searchsorted(np.cumsum(d), 0.9 * d.sum())])))
+
+
 def essais_remplaces(images, touches, humain):
     """Repère les essais que le joueur a refaits autrement pendant une correction.
 
@@ -273,7 +283,7 @@ def charger_exemples(jeu):
         noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),
         controle=np.concatenate(controle), poids=np.concatenate(poids), ecartees=ecartees,
         noms_infos=noms_infos, lues=np.concatenate(lues), souris=np.concatenate(souris), blocs=np.concatenate(blocs),
-        tenues={nom: int(max(a)) for nom, a in appuis.items() if len(a) >= ASSEZ_APPUIS})
+        tenues={nom: limite_appui(a) for nom, a in appuis.items() if len(a) >= ASSEZ_APPUIS})
 
 
 class Cerveau:
@@ -290,7 +300,7 @@ class Cerveau:
         self.retard = retard        # temps de réaction du joueur, en images : le robot, lui, n'attend pas
         self.notes = notes or {}    # {touche: (note de 0 à 1 ou None, appuis montrés)}
         self.tetes = tetes          # sorties pour tous les retards, utiles seulement pour reprendre l'entraînement
-        # Le plus long appui du joueur sur chaque touche, en images. Garder le saut enfoncé, c'est ne plus jamais sauter.
+        # Combien de temps tenir chaque touche au plus, d'après le joueur, en images. Garder le saut enfoncé, c'est ne plus jamais sauter.
         self.tenues = tenues or {}
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre

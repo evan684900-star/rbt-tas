@@ -70,6 +70,7 @@ Ce qui se passe pendant l'entraînement :
   **Reprendre l'autre cerveau** permet de changer à la main.
 - **Il mesure ton temps de réaction** : tu appuies un peu après avoir vu. S'il en est sûr, il compense, pour ne pas
   réagir en retard comme un humain.
+- **Il retient combien de temps tu tiens chaque touche** : il ne les garde pas enfoncées bien plus longtemps que toi.
 
 ### La garde
 

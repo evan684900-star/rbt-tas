@@ -77,6 +77,9 @@ def test_il_ne_tient_pas_une_touche_plus_longtemps_que_le_joueur():
     assert cerveau.durees_appuis(t, [0] * 10).tolist() == [2, 4, 1]
     assert cerveau.durees_appuis(t, [0] * 5 + [1] * 5).tolist() == [2, 2, 2, 1]
     assert cerveau.durees_appuis(np.zeros(4, bool), [0] * 4).tolist() == []
+    assert cerveau.limite_appui([8] * 100 + [30]) == 12         # un saut gardé une fois par mégarde
+    assert cerveau.limite_appui([3] * 100 + [900, 850]) == 900  # l'accélérateur se tient vraiment longtemps
+    assert cerveau.limite_appui([2, 2, 2, 2, 2]) == 2
     c = cerveau.Cerveau(["DROITE", "ESPACE"], cerveau.reseau(2, 0), np.zeros(2), tenues={"ESPACE": 5})
     im = np.zeros((4, 84, 84), np.uint8)     # seuils à zéro : le réseau voudrait tout tenir, toujours
     tenu = [c.decider(im)[0] for _ in range(16)]
