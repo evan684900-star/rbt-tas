@@ -102,11 +102,14 @@ def test_un_cerveau_moins_bon_ne_remplace_pas_l_ancien(monkeypatch):
     partie()
     bon = cerveau.entrainer("Jeu", pas=250)
     assert bon.meilleur and not cerveau.Cerveau.chemin_autre("Jeu").exists()
+    bon.tenues = {}     # cerveau d'une vieille version, qui ne retenait pas les durées d'appui
+    bon.sauver("Jeu")
     monkeypatch.setattr(cerveau, "LR", 3.0)     # de quoi tout casser
     rate = cerveau.entrainer("Jeu", pas=20)
     assert not rate.meilleur
     p = np.random.default_rng(0).integers(0, 255, (3, 4, 84, 84), np.uint8)
     garde = cerveau.Cerveau.charger("Jeu")
+    assert garde.tenues == rate.tenues != {}
     assert np.allclose(garde.probabilites(p), bon.probabilites(p), atol=1e-4)
     cerveau.Cerveau.echanger("Jeu")
     assert np.allclose(cerveau.Cerveau.charger("Jeu").probabilites(p), rate.probabilites(p), atol=1e-4)

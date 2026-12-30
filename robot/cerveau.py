@@ -698,6 +698,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             ancien.sauver(jeu, autre=True)
         else:       # l'ancien reste aux commandes, mais il a eu sa chance sur les nouvelles parties
             ancien.images_vues = cerveau.images_vues
+            ancien.tenues = cerveau.tenues
             ancien.sauver(jeu)
     cerveau.sauver(jeu, autre=not cerveau.meilleur)
     fichier.unlink(missing_ok=True)

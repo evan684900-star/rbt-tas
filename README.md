@@ -87,6 +87,8 @@ Il surveille un endroit pendant que tu es absent, et tire sur les monstres que t
 
 Il ne tire que sur ce qui ressemble à tes images, avec un clic gauche. Il ne se déplace pas.
 
+Pour surveiller un endroit, préfère la garde au robot qui apprend : lui peut toucher une bête à épargner.
+
 ### Jouer à la manette
 
 Le robot joue toujours au clavier et à la souris, mais il peut apprendre d'une partie à la manette :
