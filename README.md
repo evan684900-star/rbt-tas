@@ -148,7 +148,8 @@ Tu retrouves tout avec le bouton **Mes réponses**, où tu peux aussi lui en fai
 
 Avec **Montrer des infos à l'écran**, entoure ta vie : il oublie alors les gestes qui t'ont coûté un coup. Tu peux aussi entourer
 la vie de l'adversaire, il en tient compte pour décider. Montre-lui surtout **la bonne parade à chaque attaque**, plusieurs fois :
-il apprend à reconnaître l'attaque qui se prépare. Un coup trop rapide pour être vu venir, il le prendra.
+il apprend à reconnaître l'attaque qui se prépare. Dans mes essais, montrer deux fois plus de combats lui fait
+donner environ deux fois plus de coups, mais en prendre davantage aussi. Un coup trop rapide pour être vu venir, il le prendra.
 
 C'est fait pour l'entraînement, les adversaires contrôlés par le jeu et les parties entre amis d'accord. En ligne contre de
 vrais joueurs, c'est de la triche et ton compte risque d'être banni.
