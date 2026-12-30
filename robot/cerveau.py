@@ -527,7 +527,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     i_vise = np.flatnonzero(poids_visee)
     bouge = ex.souris[vise & (poids > 0)]
     if len(i_vise) and len(bouge) >= MIN_IMAGES // 2 and bouge.std(axis=0).max() > 0.02:
-        cerveau.visee = (ancien.visee if ancien and ancien.visee else Visee()).to(APPAREIL).train()
+        cerveau.visee = (ancien.visee if ancien and ancien.visee else Visee()).to(APPAREIL, memory_format=torch.channels_last).train()
         tirage_visee = poids_visee[i_vise] / poids_visee[i_vise].sum()
 
     freq = touches[i_app].mean(axis=0)
@@ -603,6 +603,7 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
             idx = hasard.choice(i_vise, LOT, p=tirage_visee)
             x, decalage = _varier(torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255, marge=10)
             xy = torch.from_numpy(ex.souris[idx]).to(APPAREIL) + decalage
+            x = x.contiguous(memory_format=torch.channels_last)
             total = total - (cible_visee(xy) * torch.log_softmax(cerveau.visee(x), dim=1)).sum(dim=1).mean()
         total.backward()
         opt.step()
