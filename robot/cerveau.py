@@ -23,6 +23,7 @@ POIDS_CORRECTION = 3.0
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
 PREUVE = 2.5        # écart exigé, en marges d'erreur, pour croire qu'il a un temps de réaction
+CHOISIR = 0.6       # moment de l'entraînement où le temps de réaction est choisi : la suite ne travaille que celui-là
 SAUVEGARDE = 60     # secondes entre deux sauvegardes d'un entraînement en cours
 COEURS = torch.get_num_threads()
 APPAREIL = "cuda" if torch.cuda.is_available() else "cpu"
@@ -532,14 +533,15 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
     freq = touches[i_app].mean(axis=0)
     equilibre = np.clip((1 - freq) / np.maximum(freq, 1e-3), 1, 3)
     perte = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(np.tile(equilibre, RETARDS), dtype=torch.float32, device=APPAREIL))
+    perte_choisie = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(equilibre, dtype=torch.float32, device=APPAREIL))
     opt = torch.optim.AdamW([*net.parameters(), *(cerveau.visee.parameters() if cerveau.visee else [])], lr=LR, weight_decay=1e-2)
     hasard = np.random.default_rng()
     # Peu d'images demandent quand même beaucoup de pas : trop court, le robot
     # semble fidèle sur le papier mais joue très mal.
     pas = pas or int(np.clip(len(i_app), 1500, 8000))
-    depart, fait, part, deja = time.monotonic(), 0, 0.0, 0.0
+    depart, fait, part, deja, retard = time.monotonic(), 0, 0.0, 0.0, None
     # Un entraînement interrompu (F8, PC éteint) repart d'où il en était, si les parties n'ont pas changé.
-    signature = [noms, list(noms_infos), n, int(touches.sum()), int((poids > 0).sum()), pas, bool(cerveau.visee), RETARDS]
+    signature = [noms, list(noms_infos), n, int(touches.sum()), int((poids > 0).sum()), pas, bool(cerveau.visee), RETARDS, CHOISIR]
     fichier = _reprise(jeu)
     if fichier.exists():
         try:
@@ -549,15 +551,22 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
                 if cerveau.visee:
                     cerveau.visee.load_state_dict(d["visee"])
                 opt.load_state_dict(d["opt"])
-                fait, deja, part = d["fait"], d["secondes"], d["part"]
+                fait, deja, part, retard = d["fait"], d["secondes"], d["part"], d["retard"]
         except Exception:
             pass        # fichier abîmé : on repart de zéro
 
     def mettre_en_pause():
         tmp = fichier.with_suffix(".tmp")
         torch.save({"signature": signature, "net": net.state_dict(), "visee": cerveau.visee.state_dict() if cerveau.visee else None,
-                    "opt": opt.state_dict(), "fait": fait, "part": part, "secondes": deja + time.monotonic() - depart}, tmp)
+                    "opt": opt.state_dict(), "fait": fait, "part": part, "retard": retard, "secondes": deja + time.monotonic() - depart}, tmp)
         tmp.replace(fichier)
+
+    def mesurer():
+        net.eval()
+        with torch.inference_mode():
+            r, cerveau.pertes_retard = _reaction(net, ex, controle, noms_infos, maxis)
+        net.train()
+        return r
 
     net.train()
     sauve = depart
@@ -568,6 +577,8 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         if time.monotonic() - sauve > SAUVEGARDE:
             mettre_en_pause()
             sauve = time.monotonic()
+        if retard is None and part >= CHOISIR:
+            retard = mesurer()
         for g in opt.param_groups:  # montée rapide puis descente douce
             g["lr"] = LR * min(part / 0.1 + 0.05, 0.5 + 0.5 * math.cos(math.pi * part))
         idx = hasard.choice(i_app, LOT, p=tirage)
@@ -583,7 +594,11 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         fige = torch.rand(LOT, device=APPAREIL) < FIGER
         x[fige] = x[fige, -1:].expand(-1, PILE, -1, -1)
         opt.zero_grad()
-        total = perte(net(_varier(x)[0].contiguous(memory_format=torch.channels_last), t), y)
+        sortie = net(_varier(x)[0].contiguous(memory_format=torch.channels_last), t)
+        if retard is None:
+            total = perte(sortie, y)
+        else:
+            total = perte_choisie(sortie[:, retard * k: (retard + 1) * k], y[:, retard * k: (retard + 1) * k])
         if cerveau.visee:
             idx = hasard.choice(i_vise, LOT, p=tirage_visee)
             x, decalage = _varier(torch.from_numpy(images[piles[idx]]).to(APPAREIL).float() / 255, marge=10)
@@ -595,9 +610,9 @@ def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_
         part = max(fait / pas, (deja + time.monotonic() - depart) / max_secondes)
         progres(min(part, 1))
 
+    if retard is None:
+        retard = mesurer()
     net.eval()
-    with torch.inference_mode():
-        retard, cerveau.pertes_retard = _reaction(net, ex, controle, noms_infos, maxis)
     cible = suite[:, retard]
     etat = {c: v.detach().cpu() for c, v in net.state_dict().items()}
     cerveau.tetes = {c: etat[c].clone() for c in SORTIE}

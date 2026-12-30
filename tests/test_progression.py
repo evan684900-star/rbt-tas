@@ -62,6 +62,16 @@ def test_un_entrainement_arrete_reprend_ou_il_en_etait():
     assert len(suite) == 60
 
 
+def test_le_temps_de_reaction_choisi_survit_a_une_pause(monkeypatch):
+    partie()
+    mesures = []
+    monkeypatch.setattr(cerveau, "_reaction", lambda *a: (mesures.append(1), (2, None))[1])
+    parts = []
+    assert cerveau.entrainer("Jeu", parts.append, lambda: len(parts) >= 45, pas=60) is None
+    assert cerveau.entrainer("Jeu", pas=60).retard == 2
+    assert len(mesures) == 1    # choisi une fois, avant la pause, et pas remis en question après
+
+
 def test_une_sauvegarde_abimee_ne_bloque_rien():
     partie()
     cerveau._reprise("Jeu").write_bytes(b"n'importe quoi")
