@@ -1,6 +1,7 @@
 """Les gros essais : beaucoup de cas tirés au hasard, comparés à la vérité quand on la connaît."""
 import json
 import os
+import queue
 import random
 import shutil
 import time
@@ -516,6 +517,7 @@ def test_les_sons_ne_font_jamais_attendre(monkeypatch):
     faux = type("W", (), {"Beep": staticmethod(lambda f, d: (joues.append(f), time.sleep(0.02)))})
     monkeypatch.setitem(__import__("sys").modules, "winsound", faux)
     monkeypatch.setattr(sons, "_fil", None)
+    monkeypatch.setattr(sons, "_file", queue.Queue(maxsize=4))      # le fil d'une partie précédente attend sur l'autre
     t = time.perf_counter()
     for _ in range(500):
         for nom in sons.AIRS:
@@ -553,9 +555,12 @@ def test_revoir_au_clavier(fenetre):  # noqa: F811
     assert temps[0.5] > temps[1] > temps[2] > temps[4]
     QTest.keyClick(d, Qt.Key.Key_Home)
     QTest.keyClick(d, Qt.Key.Key_Space)
-    QTest.qWait(300)
+    fin = time.time() + 5
+    while d.i <= 3:
+        assert time.time() < fin
+        QTest.qWait(20)
     QTest.keyClick(d, Qt.Key.Key_Space)
-    assert d.i > 3 and not d.minuteur.isActive()
+    assert not d.minuteur.isActive()
     d.garder_film(str(sessions.RACINE / "f.gif"))
     assert (sessions.RACINE / "f.gif").exists()
     d.accept()

@@ -3,7 +3,7 @@ import sys
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -20,12 +20,15 @@ def fenetre(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions, "RACINE", tmp_path)
     monkeypatch.setattr(interface, "creer_systeme", SystemeVide)
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setStyleSheet(interface.STYLE)
+    if app.styleSheet() != interface.STYLE:
+        app.setStyleSheet(interface.STYLE)
     f = interface.Fenetre()
     f.minuteur.stop()
     f.show()
     yield f
     f.close()
+    f.deleteLater()     # sinon chaque fenêtre ralentit les tests suivants
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def partie(auteur, touche, **k):

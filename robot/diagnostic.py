@@ -92,7 +92,7 @@ def _vitesse():
         for _ in range(10):
             r(x)
     ms = (time.perf_counter() - t) * 100
-    t = f"Mon cerveau réfléchit en {ms:.0f} ms par image."
+    t = f"Mon cerveau réfléchit en {max(1, ms):.0f} ms par image."
     return (MOYEN, t + " C'est lent : ferme d'autres applis quand je joue.") if ms > 35 else (BON, t)
 
 
