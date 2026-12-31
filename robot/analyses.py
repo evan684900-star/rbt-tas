@@ -214,6 +214,7 @@ def _remarques_coups(s, autres):
 
 def remarques(s, autres):
     """Quelques phrases tirées des chiffres. `autres` : sessions de l'autre joueur (humain/robot)."""
+    from . import combat, reglages      # ici, car ces modules se servent de celui-ci
     r = []
     robot = s["auteur"] == "robot"
     qui = "Le garde" if s["garde"] else "Le bot expert" if s["expert"] else "Le robot"
@@ -222,8 +223,9 @@ def remarques(s, autres):
                  "il en tiendra compte au prochain entraînement.")
     r += _remarques_scores(s, autres)
     r += _remarques_coups(s, autres)
+    r += combat.phrases(s, autres)
     if s["images_ratees"]:
-        r.append(f"Ratés signalés avec F2 : {format_duree(s['images_ratees'] / s['ips'])}, il ne les copiera pas.")
+        r.append(f"Ratés signalés avec {reglages.touche('oups')} : {format_duree(s['images_ratees'] / s['ips'])}, il ne les copiera pas.")
     if not s["touches"]:
         return r + [f"{qui} n'a touché à rien. Contemplatif." if robot else "Tu n'as touché à rien. Contemplatif."]
     t = s["touches"][0]

@@ -6,7 +6,7 @@ installé (voir objets.py), en ignorant la partie cachée par l'étiquette de la
 import json
 from dataclasses import dataclass
 
-import cv2
+from .vision import cv2
 import numpy as np
 from PIL import Image
 

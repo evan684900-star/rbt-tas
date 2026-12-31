@@ -21,6 +21,7 @@ UN_BLOC_SUR = 6
 MIN_IMAGES = 450    # environ 30 s de jeu
 MIN_APPUIS = 2
 POIDS_CORRECTION = 3.0
+POIDS_MODELE = 2.0  # une partie que le joueur a marquée « exemple parfait »
 PREVISIBLE = 0.5    # en dessous de cette note, le moment exact d'un appui ne se devine pas
 RETARDS = 5         # le joueur réagit à une image jusqu'à 4 images (0,27 s) plus tôt : on cherche laquelle
 PREUVE = 2.5        # écart exigé, en marges d'erreur, pour croire qu'il a un temps de réaction
@@ -230,7 +231,7 @@ def charger_exemples(jeu):
         raise DonneesInsuffisantes("Je n'ai vu aucune touche dans tes parties. Si tu joues à la manette, règle-la dans "
                                    "« Ma manette », puis montre-moi une nouvelle partie." if toutes else
                                    "Montre-moi d'abord comment on joue !")
-    donnees = [sessions.charger_donnees(s["dossier"]) for s in utiles]
+    donnees = [{**sessions.charger_donnees(s["dossier"]), "modele": s["valeur"] == "modele"} for s in utiles]
 
     compte = {}
     for d in donnees:
@@ -279,7 +280,7 @@ def charger_exemples(jeu):
         # Aucune image de contrôle, même dans la pile. Les corrections comptent plus :
         # elles sont rares et montrent quoi faire là où le robot se trompe.
         utile = ~c & ~c[p].any(axis=1) & humain
-        poids.append(utile * (1.0 if complete else POIDS_CORRECTION))
+        poids.append(utile * (1.0 if complete else POIDS_CORRECTION) * (POIDS_MODELE if d["modele"] else 1.0))
         base += n
     return SimpleNamespace(
         noms=noms, images=np.concatenate(images), touches=np.concatenate(touches), piles=np.concatenate(piles),
@@ -304,6 +305,7 @@ class Cerveau:
         self.tetes = tetes          # sorties pour tous les retards, utiles seulement pour reprendre l'entraînement
         # Combien de temps tenir chaque touche au plus, d'après le joueur, en images. Garder le saut enfoncé, c'est ne plus jamais sauter.
         self.tenues = tenues or {}
+        self.audace = 1.0           # multiplie la certitude exigée avant une action : plus bas, il ose davantage
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
 
@@ -365,6 +367,11 @@ class Cerveau:
         tmp.replace(f)
 
     @torch.inference_mode()
+    def _ose(self, touche):
+        """Certitude exigée pour cette touche, selon son caractère. Tirer à la souris demande plus de soin : au stand de tir, un robot
+        plus audacieux touche davantage de bêtes à épargner. Seul le « Fonceur » s'y risque."""
+        return 1.0 if touche in MARCHE else max(self.audace, min(1.0, self.audace / 0.75)) if touche in CLICS else self.audace
+
     def probabilites(self, piles, valeurs=None):
         """piles : tableau uint8 (N, 4, 84, 84). valeurs : infos lues (N, k)."""
         x = torch.from_numpy(piles).to(APPAREIL).float() / 255
@@ -383,13 +390,14 @@ class Cerveau:
         """
         valeurs = [np.nan if (lues or {}).get(n) is None else lues[n] for n in self.noms_infos]
         p = self.probabilites(pile[None], np.array([valeurs], np.float32))[0]
-        choix = {n for n, v, s in zip(self.noms, p, self.seuils) if v >= (max(s, SUR) if prudent and n not in MARCHE else s)}
+        seuils = np.array([min(0.95, s * self._ose(n)) for n, s in zip(self.noms, self.seuils)], np.float32)
+        choix = {n for n, v, s in zip(self.noms, p, seuils) if v >= (max(s, SUR) if prudent and n not in MARCHE else s)}
         for n, (duree, equilibre) in self.rythmes.items():
             if prudent and self.reste.get(n, 0) <= 0:
                 choix.discard(n)
                 continue
             v = float(p[self.noms.index(n)])
-            v = min(v / (v + equilibre * (1 - v)), 0.95)  # vraie fréquence, sans l'équilibrage de l'entraînement
+            v = min(v / (v + equilibre * self._ose(n) * (1 - v)), 0.95)  # vraie fréquence, sans l'équilibrage de l'entraînement
             self.elan[n] = self.elan.get(n, 0.5) + v / (1 - v) / duree
             if self.reste.get(n, 0) <= 0 and self.elan[n] >= 1:
                 self.elan[n], self.reste[n] = 0.0, duree
@@ -399,7 +407,7 @@ class Cerveau:
                 choix.add(n)
             else:
                 choix.discard(n)
-        marge = dict(zip(self.noms, p - self.seuils))
+        marge = dict(zip(self.noms, p - seuils))
         for a, b in OPPOSEES:
             if a in choix and b in choix:
                 choix.discard(a if marge[a] < marge[b] else b)
@@ -542,9 +550,13 @@ def _note_ancien(ancien, ex, i_ctl, cible):
     return notes
 
 
-def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900):
-    """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté."""
-    torch.set_num_threads(COEURS)
+def entrainer(jeu, progres=lambda part: None, stop=lambda: False, pas=None, max_secondes=900, doux=False):
+    """Entraîne sur tout ce que le joueur a montré. Renvoie le Cerveau, ou None si arrêté.
+
+    doux : un seul cœur, pour que le PC reste utilisable. Il a alors deux fois plus de temps.
+    """
+    torch.set_num_threads(1 if doux else COEURS)
+    max_secondes *= 2 if doux else 1
     ex = charger_exemples(jeu)
     noms, images, touches, piles, noms_infos, lues = ex.noms, ex.images, ex.touches, ex.piles, ex.noms_infos, ex.lues
     controle, poids = ex.controle, ex.poids

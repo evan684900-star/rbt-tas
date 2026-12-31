@@ -10,6 +10,7 @@ from .vie import VIDE, Jauge
 ROLES = {
     "vie": "Ma vie : si ça baisse, j'ai raté",
     "info": "Une info utile pour décider quoi faire",
+    "ennemi": "La vie de l'adversaire : pour le bilan des combats",
     "score": "Un résultat : à montrer dans les analyses",
 }
 VIE = "Ma vie"

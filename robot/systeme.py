@@ -6,7 +6,13 @@ Les deux classes offrent les mêmes méthodes.
 import os
 import sys
 
-from .touches import CLICS, FLECHES, TOUCHE_ARRET, TOUCHE_OUPS, TOUCHE_REPRISE, TOUCHES
+from . import reglages
+from .touches import CLICS, FLECHES, TOUCHES
+
+
+def _raccourcis():
+    r = reglages.charger()
+    return {a: r[a] for a in reglages.ACTIONS}
 
 
 class SystemeWindows:
@@ -15,6 +21,7 @@ class SystemeWindows:
         from ctypes import wintypes as w
 
         self.c, self.w = ctypes, w
+        self.raccourcis = {a: 0x6F + int(t[1:]) for a, t in _raccourcis().items()}      # F1 : 0x70
         self.u = u = ctypes.WinDLL("user32", use_last_error=True)
         self.dwm = ctypes.WinDLL("dwmapi")
         try:  # coordonnées en vrais pixels, même avec un écran zoomé à 125 %
@@ -133,13 +140,13 @@ class SystemeWindows:
         return n - {"TAB"} if "TAB" in n and self._baissee(0x12) else n  # Alt+Tab ne fait pas partie du jeu
 
     def arret_demande(self):
-        return self._baissee(0x77)  # F8
+        return self._baissee(self.raccourcis["stop"])
 
     def reprise_enfoncee(self):
-        return self._baissee(0x78)  # F9
+        return self._baissee(self.raccourcis["reprise"])
 
     def oups_enfoncee(self):
-        return self._baissee(0x71)  # F2
+        return self._baissee(self.raccourcis["oups"])
 
     def envoyer(self, nom, bas):
         e = self.Entree()
@@ -167,8 +174,7 @@ class SystemeX11:
         self.racine = self.d.screen().root
         self.codes = {n: self.d.keysym_to_keycode(XK.string_to_keysym(t[1]))
                       for n, t in TOUCHES.items() if t[1]}
-        self.code_f = {n: self.d.keysym_to_keycode(XK.string_to_keysym(n))
-                       for n in (TOUCHE_ARRET, TOUCHE_REPRISE, TOUCHE_OUPS)}
+        self.code_f = {a: self.d.keysym_to_keycode(XK.string_to_keysym(t)) for a, t in _raccourcis().items()}
 
     def _prop(self, fen, nom):
         p = fen.get_full_property(self.d.intern_atom(nom), self.X.AnyPropertyType)
@@ -228,13 +234,13 @@ class SystemeX11:
         return bool(self.d.query_keymap()[c // 8] >> c % 8 & 1)
 
     def arret_demande(self):
-        return self._f(TOUCHE_ARRET)
+        return self._f("stop")
 
     def reprise_enfoncee(self):
-        return self._f(TOUCHE_REPRISE)
+        return self._f("reprise")
 
     def oups_enfoncee(self):
-        return self._f(TOUCHE_OUPS)
+        return self._f("oups")
 
     def envoyer(self, nom, bas):
         X = self.X

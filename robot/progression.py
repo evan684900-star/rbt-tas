@@ -1,7 +1,7 @@
 """Ce que le robot sait, comment il progresse, et ce qu'il faudrait lui montrer ensuite."""
 import json
 
-from . import analyses, sessions
+from . import analyses, combat, reglages, sessions
 from .analyses import format_duree, nombre
 from .touches import etiquette
 
@@ -43,6 +43,8 @@ def courbes(liste):
         for s in _parties(liste, auteur):
             v = {"Coups reçus par minute": analyses.coups_minute([s])}
             v.update({f"{i['nom']} par minute": analyses.gain_minute([s], i["nom"]) for i in s["infos"] if i["role"] == "score"})
+            if s.get("combat"):
+                v["Coups donnés par minute"] = combat.par_minute([s])
             for nom, x in v.items():
                 if x is not None:
                     r.setdefault(nom, {}).setdefault(auteur, []).append((s["date"], round(x, 2)))
@@ -55,6 +57,8 @@ def records(liste):
     mesures = {"Plus longue série sans coup": (analyses.sans_coup, format_duree)}
     for nom in dict.fromkeys(i["nom"] for s in liste for i in s["infos"] if i["role"] == "score"):
         mesures[f"Meilleur « {nom} »"] = (lambda s, n=nom: max((max(i["chrono"]) for i in s["infos"] if i["nom"] == n), default=None), nombre)
+    if any(s.get("combat") for s in liste):
+        mesures["Plus bel enchaînement"] = (lambda s: s["combat"]["serie"] if s.get("combat") else None, lambda v: f"{v} coups")
     for titre, (mesure, ecrire) in mesures.items():
         dits = []
         for auteur, qui in (("humain", "toi"), ("robot", "le robot")):
@@ -97,9 +101,13 @@ def conseils(liste, notes=None, vues=None, vie=False, maxi=4):
     a, b = analyses.coups_minute(toi), analyses.coups_minute(moi)
     if a is not None and b is not None and b > 1.5 * a and b - a >= 1:
         r.append(f"Je prends {nombre(b, 1)} coups par minute, contre {nombre(a, 1)} pour toi. Quand je me mets en danger, reprends "
-                 "la main avec F9 : ces corrections comptent triple.")
+                 f"la main avec {reglages.touche('reprise')} : ces corrections comptent triple.")
     elif len(moi) >= 3 and not any(s["images_humaines"] for s in moi):
-        r.append("Pendant que je joue, appuie sur F9 dès que je fais n'importe quoi et montre-moi : ces corrections comptent triple.")
+        r.append(f"Pendant que je joue, appuie sur {reglages.touche('reprise')} dès que je fais n'importe quoi et montre-moi : ces corrections "
+                 "comptent triple.")
+    c = combat.conseil(toi, moi)
+    if c:
+        r.append(c)
     notes = notes or {}
     rares = sorted((n, nom) for nom, (note, n) in notes.items() if n < RARE and (note is None or note < 0.8))
     if rares:
@@ -109,4 +117,4 @@ def conseils(liste, notes=None, vues=None, vie=False, maxi=4):
     if flous:
         r.append(f"Je ne comprends pas bien quand tu presses {' et '.join(etiquette(nom) for _, nom in flous[:2])}. Si ça dépend d'un "
                  "chiffre ou d'une barre à l'écran, entoure-la pour moi.")
-    return r[:maxi] or ["Rien ne me manque pour l'instant. Laisse-moi jouer et corrige-moi avec F9."]
+    return r[:maxi] or [f"Rien ne me manque pour l'instant. Laisse-moi jouer et corrige-moi avec {reglages.touche('reprise')}."]

@@ -28,7 +28,7 @@ class FauxSysteme:
 
 class FauxCapteur(moteur.Capteur):
     def __init__(self): pass
-    def capturer(self, zone): return Image.new("RGB", (100, 100))
+    def capturer(self, zone): return Image.linear_gradient("L").resize((100, 100)).convert("RGB")
 
 
 @pytest.fixture

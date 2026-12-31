@@ -8,15 +8,17 @@ parties/<jeu>/sessions/<date>_<auteur>/ contient :
 import json
 import re
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
-from . import analyses
+from . import analyses, combat
 from .vie import avant_un_coup, coups
 
 RACINE = Path(__file__).resolve().parent.parent / "parties"
+VALEURS = ("normale", "modele", "ignoree")     # ce que le joueur pense d'une de ses parties
+_lues = {}       # résumés déjà lus : {fichier: (date et taille, résumé)}
 _RESERVES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
@@ -40,11 +42,11 @@ def fichier_vie(jeu):
 def lister_jeux():
     if not RACINE.exists():
         return []
-    return sorted((d.name for d in RACINE.iterdir() if (d / "sessions").is_dir()), key=str.lower)
+    return sorted((d.name for d in RACINE.iterdir() if (d / "sessions").is_dir() and d.suffix != ".import"), key=str.lower)
 
 
 def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, ecran, ips,
-                humain=None, expert=False, rates=None, vie=None, vues=(), vie_nombre=False, infos=(), souris=None, garde=False):
+                humain=None, expert=False, rates=None, vie=None, vues=(), vie_nombre=False, infos=(), souris=None, garde=False, quand=None):
     """auteur : 'humain' ou 'robot'. humain : images où c'est le joueur qui tenait le clavier.
 
     vie : vie à chaque image, écrite en chiffres si vie_nombre. vues : [(indice, capture)] prises
@@ -55,11 +57,24 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
         humain = np.full(len(images), auteur == "humain")
     if rates is None:
         rates = np.zeros(len(images), bool)
-    quand = datetime.now()
-    base = dossier_jeu(jeu) / "sessions"
-    final = base / f"{quand:%Y-%m-%d_%H-%M-%S}_{auteur}"
+    quand, base = quand or datetime.now(), dossier_jeu(jeu) / "sessions"
+    while (final := base / f"{quand:%Y-%m-%d_%H-%M-%S}_{auteur}").exists():
+        quand += timedelta(seconds=1)
     tmp = base / (final.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
+    try:
+        _ecrire(tmp, quand, auteur, images, touches, temps, segments, noms, certitude, ecran, ips, humain, expert, rates, vie, vues,
+                vie_nombre, infos, souris, garde)
+    except BaseException:       # disque plein : on ne laisse pas un dossier à moitié rempli prendre la place
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    tmp.rename(final)  # le dossier n'apparaît que complet
+    return final
+
+
+def _ecrire(tmp, quand, auteur, images, touches, temps, segments, noms, certitude, ecran, ips, humain, expert, rates, vie, vues,
+            vie_nombre, infos, souris, garde):
     np.savez_compressed(tmp / "donnees.npz", images=images, touches=touches, temps=temps,
                         segments=segments, noms=np.array(noms), certitude=certitude, humain=humain, rates=rates,
                         **({} if souris is None else {"souris": np.asarray(souris, np.float32)}),
@@ -83,13 +98,13 @@ def enregistrer(jeu, auteur, images, touches, temps, segments, noms, certitude, 
             if capture is not None and abs(i - c["image"]) <= ips:
                 c["capture"] = f"coup_{k + 1}.jpg"
                 capture.save(tmp / c["capture"], quality=80)
-    a.update(auteur=auteur, expert=expert, garde=garde, images_humaines=int(bons.sum()), images_ratees=int(rates.sum()),
+    ennemi = next(((z, v) for z, v in infos if z.role == "ennemi"), None)
+    a["combat"] = None if ennemi is None else combat.analyser(vie, ennemi[1], touches, segments, noms, ips, vie_nombre, ennemi[0].type == "nombre")
+    a.update(auteur=auteur, expert=expert, garde=garde, images_humaines=int(bons.sum()), images_corrigees=int(humain.sum()), images_ratees=int(rates.sum()),
              date=quand.isoformat(timespec="seconds"))
     (tmp / "analyse.json").write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     if ecran is not None:
         ecran.save(tmp / "ecran.jpg", quality=80)
-    tmp.rename(final)  # le dossier n'apparaît que complet
-    return final
 
 
 def lister(jeu):
@@ -99,7 +114,14 @@ def lister(jeu):
         if f.parent.suffix == ".tmp":
             continue
         try:
-            a = json.loads(f.read_text(encoding="utf8"))
+            etat = f.stat()
+            cle = (etat.st_mtime_ns, etat.st_size)
+            if _lues.get(str(f), (None,))[0] != cle:
+                a = json.loads(f.read_text(encoding="utf8"))
+                if not isinstance(a, dict) or "touches" not in a:
+                    continue
+                _lues[str(f)] = cle, a
+            a = dict(_lues[str(f)][1])
         except (OSError, ValueError):
             continue
         # Sessions enregistrées par une version plus ancienne de l'appli
@@ -109,6 +131,14 @@ def lister(jeu):
         a.setdefault("infos", [])
         a.setdefault("garde", False)
         a.setdefault("ensemble", [])
+        a.setdefault("combat", None)
+        a.setdefault("note", "")
+        a.setdefault("valeur", "normale")
+        a.setdefault("images_corrigees", a["images_humaines"] + a["images_ratees"])
+        a["images_montrees"] = a["images_humaines"]
+        if a["valeur"] == "ignoree":        # le joueur ne veut pas qu'elle serve de leçon
+            a["images_humaines"] = 0
+        a["allegee"] = not (f.parent / "donnees.npz").exists()      # analyses gardées, images enlevées
         a.setdefault("chrono_certitude", None)
         for t in a["touches"]:
             t.setdefault("duree", None)
@@ -149,6 +179,17 @@ def marquer_rates(dossier, rates):
     f = Path(dossier) / "analyse.json"
     a = json.loads(f.read_text(encoding="utf8"))
     a.update(images_ratees=int(d["rates"].sum()), images_humaines=int(bons.sum()))
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
+    tmp.replace(f)
+
+
+def modifier(dossier, **champs):
+    """Change la note ou la valeur d'une partie."""
+    if champs.get("valeur", "normale") not in VALEURS:
+        raise ValueError("Valeur inconnue")
+    f = Path(dossier) / "analyse.json"
+    a = {**json.loads(f.read_text(encoding="utf8")), **champs}
     tmp = f.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
     tmp.replace(f)

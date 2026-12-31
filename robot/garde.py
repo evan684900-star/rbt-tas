@@ -6,7 +6,7 @@ exemples entourés par le joueur (dans les deux sens, car un monstre se retourne
 import json
 from dataclasses import dataclass
 
-import cv2
+from .vision import cv2
 import numpy as np
 from PIL import Image
 

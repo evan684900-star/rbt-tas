@@ -1,6 +1,7 @@
 """Fenêtre principale : page Jouer et page Analyses."""
 import os
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -8,11 +9,11 @@ import numpy as np
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import carte, analyses, consignes, ecrit, experts, garde, infos, manette, maj, missions, objets, progression, questions, recettes, raisons, sessions, souvenirs, stockage
+from . import archives, carte, analyses, consignes, diagnostic, ecrit, experts, garde, infos, manette, maj, missions, objets, partage, progression, questions, recettes, raisons, reglages, secours, sessions, souvenirs, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
@@ -62,11 +63,16 @@ QListWidget::item:hover { background: #1f1f1f; }
 QListWidget::item:selected { background: #262626; }
 QTableWidget { background: transparent; border: 0; gridline-color: #303030; }
 QHeaderView::section { background: #191919; color: #9c9c9c; border: 0; border-bottom: 1px solid #474747; padding: 6px; }
+QCheckBox { spacing: 10px; padding: 3px 0; }
+QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid #5a5a5a; border-radius: 5px; background: #262626; }
+QCheckBox::indicator:checked { background: #338ced; border-color: #338ced; image: url("COCHE"); }
+QTableWidget::item:selected { background: #1f3f66; color: #efefef; }
+QCheckBox::indicator:focus { border-color: #84b9f3; }
 QToolTip { background: #262626; color: #efefef; border: 1px solid #474747; padding: 6px; }
 QScrollBar:vertical { background: transparent; width: 10px; }
 QScrollBar::handle:vertical { background: #363636; border-radius: 5px; min-height: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
-"""
+""".replace("COCHE", (Path(__file__).parent / "coche.png").as_posix())
 
 
 def texte(contenu="", nom="", retour=False):
@@ -75,6 +81,42 @@ def texte(contenu="", nom="", retour=False):
     t.setWordWrap(retour)
     t.setTextFormat(Qt.TextFormat.PlainText)
     return t
+
+
+_touches = {}
+
+
+def relire_raccourcis():
+    d = reglages.charger()
+    _touches.update({a: d[a] for a in reglages.ACTIONS})
+
+
+def raccourcis(phrase):
+    """Remplace {stop}, {reprise} et {oups} par les touches choisies dans les réglages."""
+    if not _touches:
+        relire_raccourcis()
+    return phrase.format(**_touches)
+
+
+def case(titre, coche, action):
+    c = QCheckBox(titre)
+    c.setChecked(coche)
+    c.toggled.connect(action)
+    return c
+
+
+def choix_parmi(options, courant, action):
+    """Menu déroulant : options est une liste de (titre, valeur)."""
+    c = QComboBox()
+    for titre, v in options:
+        c.addItem(titre, v)
+    c.setCurrentIndex(max(0, c.findData(courant)))
+    c.currentIndexChanged.connect(lambda _: action(c.currentData()))
+    return c
+
+
+def octets(n):
+    return f"{nombre(n / 1e9, 1)} Go" if n >= 1e9 else f"{n / 1e6:.0f} Mo"
 
 
 def qui(s):
@@ -193,7 +235,7 @@ def lecture(zone, valeur):
 
 class DialogueInfos(QDialog):
     """On entoure une info à l'écran, puis on lui dit ce que c'est."""
-    PROPOSITIONS = (("Ma vie", "vie"), ("Vie de l'adversaire", "info"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
+    PROPOSITIONS = (("Ma vie", "vie"), ("Vie de l'adversaire", "ennemi"), ("Munitions", "info"), ("Énergie", "info"), ("Score", "score"), ("Argent", "score"))
 
     def __init__(self, parent, image, zones):
         super().__init__(parent)
@@ -563,7 +605,7 @@ class DialogueMission(QDialog):
         v.setSpacing(10)
         v.addWidget(texte("Va me chercher…", "soustitre"))
         v.addWidget(texte("Place ton personnage à côté d'un stockage, fenêtres du jeu fermées et arme rangée, dans un "
-                          "endroit sans danger. Je prends des piles entières. F8 m'arrête à tout moment.", "doux", True))
+                          "endroit sans danger. Je prends des piles entières. " + raccourcis("{stop} m'arrête à tout moment."), "doux", True))
         self.cherche = QLineEdit()
         self.cherche.setObjectName("cherche")
         self.cherche.setPlaceholderText("Quel objet ? (par exemple : gras)")
@@ -609,6 +651,9 @@ class DialogueMission(QDialog):
         return self.ou.currentData()
 
 
+AUTRES_EXEMPLES = ["quand tu vois \"Game Over\", appuie sur Entrée", "arrête-toi après 20 minutes"]
+
+
 class DialogueConsignes(QDialog):
     """Des consignes écrites, une par ligne, avec ce que le robot en a compris."""
 
@@ -632,6 +677,10 @@ class DialogueConsignes(QDialog):
         self.texte.setPlaceholderText(consignes.EXEMPLES_ACTIONS if self.actions else consignes.EXEMPLES)
         self.texte.textChanged.connect(self.verifier)
         v.addWidget(self.texte, 1)
+        lignes = [l.strip() for l in f"{consignes.EXEMPLES_ACTIONS if self.actions else consignes.EXEMPLES}".splitlines() if l.strip()]
+        self.exemples = choix_parmi([("Ajouter un exemple…", None)] + [(l, l) for l in lignes + AUTRES_EXEMPLES if l not in ("", None)],
+                                    None, self.ajouter_exemple)
+        v.addWidget(self.exemples)
         self.lu = texte("Je sais aussi lire le jeu : écris « quand tu vois \"Game Over\", appuie sur Entrée ». Si le menu des touches de "
                         "ton jeu est ouvert, je peux aussi y apprendre tes touches.", "doux", True)
         self.lu.setTextFormat(Qt.TextFormat.PlainText)
@@ -654,6 +703,11 @@ class DialogueConsignes(QDialog):
         v.addLayout(ligne)
         self.verifier()
 
+    def ajouter_exemple(self, ligne):
+        if ligne:
+            self.texte.setPlainText("\n".join([self.texte.toPlainText().rstrip(), ligne]).lstrip("\n"))
+            self.exemples.setCurrentIndex(0)
+
     def verifier(self):
         lues = consignes.lire(self.texte.toPlainText(), self.zones, self.actions)
         self.compris.setText("\n".join([f"✓ {r}" if isinstance(r, consignes.Regle) else f"✗ « {l[:50]} » : {r}" for l, r in lues]
@@ -673,6 +727,7 @@ class DialogueConsignes(QDialog):
         try:
             lignes = ecrit.lire(image)
         except Exception as x:
+            diagnostic.noter_erreur("lecture de l'écran")
             return self.lu.setText(f"Je n'ai pas réussi à lire : {x}")
         if not lignes:
             return self.lu.setText("Je ne lis aucun texte sur cet écran.")
@@ -1013,7 +1068,7 @@ class DialogueRecette(QDialog):
         v.addWidget(texte("Préparer une recette", "soustitre"))
         v.addWidget(texte("Je regarde ce qu'il y a déjà dans le bâtiment, je vais chercher ce qui manque et je rapporte tout. "
                           "Tu lances ensuite la fabrication toi-même. Place ton personnage à côté d'un stockage, fenêtres "
-                          "du jeu fermées et arme rangée, dans un endroit sans danger. F8 m'arrête.", "doux", True))
+                          "du jeu fermées et arme rangée, dans un endroit sans danger. " + raccourcis("{stop} m'arrête."), "doux", True))
         self.cherche = QLineEdit()
         self.cherche.setObjectName("cherche")
         self.cherche.setPlaceholderText("Quelle recette ?")
@@ -1113,17 +1168,31 @@ class Ecran(QLabel):
                                                Qt.TransformationMode.SmoothTransformation))
 
 
+NOUVEAUTES = ("Il ose davantage : bien meilleur en combat. Son caractère se change à l'étape 3.\n"
+              "Une page Réglages : tes touches, des sons, la place sur le disque, des sauvegardes et un bouton « Tout vérifier ».\n"
+              "Entoure la vie de l'adversaire avec le rôle prévu : je fais le bilan de tes combats dans Analyses.\n"
+              "Une partie coupée par un plantage n'est plus perdue.")
+CARACTERES = {"pose": "Posé", "normal": "Normal", "fonceur": "Fonceur"}
+
+
 class PageJouer(QWidget):
     def __init__(self, moteur, systeme):
         super().__init__()
         self.setObjectName("page")
         self.moteur, self.systeme = moteur, systeme
         self.apercu_vu, self.nom_auto = None, ""
-        self.lecteur_stock = None
+        self.lecteur_stock, self.vient_de_montrer = None, False
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 20)
         v.setSpacing(14)
         v.addWidget(texte("Jouer", "titre"))
+        self.nouveautes = Carte(f"Quoi de neuf dans la version {maj.version()}")
+        ligne = QHBoxLayout()
+        ligne.addWidget(texte(NOUVEAUTES, "", True), 1)
+        ligne.addWidget(bouton("Compris", self._nouveautes_lues))
+        self.nouveautes.corps.addLayout(ligne)
+        self.nouveautes.setVisible(maj.version() > reglages.charger()["vue"])
+        v.addWidget(self.nouveautes)
 
         choix = Carte()
         g = QGridLayout()
@@ -1184,17 +1253,28 @@ class PageJouer(QWidget):
 
         etapes = QVBoxLayout()
         etapes.setSpacing(10)
-        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus. F2 : oups.")
+        self.c_voir = Carte("1. Montre-lui", "Joue 10 minutes ou plus.")
         self.b_voir = bouton("Regarde-moi jouer", self.observer, "principal")
         self.c_apprendre = Carte("2. Il s'entraîne")
         self.a_etudier = texte("", "doux", True)
         self.c_apprendre.corps.addWidget(self.a_etudier)
         self.b_apprendre = bouton("Entraîne-toi", self.apprendre, "principal")
         self.b_echanger = bouton("Reprendre l'autre cerveau", self.echanger_cerveau)
-        self.c_jouer = Carte("3. Il joue", "F9 : corrige-le. F2 : oups. F8 : stop.")
+        self.c_jouer = Carte("3. Il joue")
+        self.aide_jouer = texte("", "doux", True)
+        self.c_jouer.corps.addWidget(self.aide_jouer)
         self.joueur = QComboBox()
         self.joueur.currentIndexChanged.connect(lambda _: self.boutons())
         self.c_jouer.corps.addWidget(self.joueur)
+        ligne = QHBoxLayout()
+        self.caractere = choix_parmi([(t, k) for k, t in CARACTERES.items()], "normal", self.changer_caractere)
+        self.caractere.setToolTip("Son caractère, pour ce jeu")
+        self.duree = choix_parmi([("Sans limite" if not d else f"{d} min" if d < 60 else f"{d // 60} h", d) for d in reglages.DUREES],
+                                 reglages.charger()["duree"], lambda d: reglages.changer(duree=d))
+        self.duree.setToolTip("Combien de temps il joue avant de s'arrêter tout seul")
+        for w in (self.caractere, self.duree):
+            ligne.addWidget(w, 1)
+        self.c_jouer.corps.addLayout(ligne)
         self.b_jouer = bouton("À toi de jouer !", self.jouer, "principal")
         self.b_questions = bouton("Ses questions", self.voir_questions)
         for c, b in ((self.c_voir, self.b_voir), (self.c_apprendre, self.b_apprendre),
@@ -1203,14 +1283,22 @@ class PageJouer(QWidget):
             etapes.addWidget(c)
         self.c_apprendre.corps.addWidget(self.b_echanger)
         self.c_jouer.corps.addWidget(self.b_questions)
-        self.b_stop = bouton("Arrêter (F8)", moteur.arreter, "stop")
-        etapes.addWidget(self.b_stop)
+        self.b_stop = bouton(raccourcis("Arrêter ({stop})"), moteur.arreter, "stop")
+        self.ecrire_raccourcis()
         etapes.addStretch()
         colonne = QWidget()
         colonne.setLayout(etapes)
-        etapes.setContentsMargins(0, 0, 0, 0)
-        colonne.setFixedWidth(290)
-        milieu.addWidget(colonne)
+        colonne.setObjectName("page")
+        defile = QScrollArea()      # sur un petit écran, mieux vaut défiler qu'écraser les boutons
+        defile.setWidgetResizable(True)
+        defile.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        defile.setWidget(colonne)
+        defile.setFixedWidth(302)
+        etapes.setContentsMargins(0, 0, 12, 0)
+        droite = QVBoxLayout()
+        droite.addWidget(defile, 1)
+        droite.addWidget(self.b_stop)       # toujours visible, lui
+        milieu.addLayout(droite)
         v.addLayout(milieu, 1)
 
         ligne = QHBoxLayout()
@@ -1225,6 +1313,31 @@ class PageJouer(QWidget):
         self.fenetres.currentIndexChanged.connect(self._proposer_nom)
         self.jeu.currentTextChanged.connect(lambda _: self.rafraichir())
         self.actualiser()
+        self._retrouver()
+
+    def ecrire_raccourcis(self):
+        self.b_stop.setText(raccourcis("Arrêter ({stop})"))
+        self.aide_jouer.setText(raccourcis("{reprise} : corrige-le. {oups} : oups. {stop} : stop."))
+
+    def _nouveautes_lues(self):
+        reglages.changer(vue=maj.version())
+        self.nouveautes.hide()
+
+    def _retrouver(self):
+        """Reprend le jeu et la fenêtre de la dernière fois."""
+        d = reglages.charger()
+        if d["jeu"] in sessions.lister_jeux():
+            k = self.fenetres.findText(d["fenetre"]) if d["fenetre"] else -1
+            if k > 0:
+                self.fenetres.setCurrentIndex(k)
+            self.jeu.setCurrentText(d["jeu"])
+
+    def _retenir(self):
+        reglages.changer(jeu=self.nom_jeu(), fenetre=self.fenetres.currentText() if self.fenetres.currentData() is not None else "")
+
+    def changer_caractere(self, c):
+        if self.nom_jeu():
+            reglages.changer_jeu(self.nom_jeu(), caractere=c)
 
     # --- choix du jeu ---
     def actualiser(self):
@@ -1276,6 +1389,9 @@ class PageJouer(QWidget):
             t = "Aucune partie à étudier pour l'instant."
         self.a_etudier.setText(t)
         self.b_echanger.setVisible(self.a_un_cerveau and Cerveau.chemin_autre(jeu).exists())
+        self.caractere.blockSignals(True)
+        self.caractere.setCurrentIndex(self.caractere.findData(reglages.du_jeu(jeu)["caractere"] if jeu else "normal"))
+        self.caractere.blockSignals(False)
         demandes = questions.charger(jeu) if jeu else []
         n = sum(q.etat == questions.OUVERTE for q in demandes)
         self.b_questions.setVisible(bool(demandes))
@@ -1320,8 +1436,9 @@ class PageJouer(QWidget):
         self.b_echanger.setEnabled(libre)
         self.b_jouer.setEnabled(libre and fen and self.joueur.currentData() is not None)
         self.b_stop.setEnabled(not libre)
-        for w in (self.fenetres, self.jeu, self.b_actualiser, self.joueur):
+        for w in (self.fenetres, self.jeu, self.b_actualiser, self.joueur, self.duree):
             w.setEnabled(libre)
+        self.caractere.setEnabled(libre and jeu and self.joueur.currentData() == "robot")
 
     # --- actions ---
     def montrer_infos(self):
@@ -1437,6 +1554,8 @@ class PageJouer(QWidget):
             self.rafraichir()
 
     def observer(self):
+        self._retenir()
+        self.vient_de_montrer = True
         self.moteur.observer(self.fenetres.currentData(), self.nom_jeu())
         self.boutons()
 
@@ -1445,6 +1564,7 @@ class PageJouer(QWidget):
         self.boutons()
 
     def jouer(self):
+        self._retenir()
         m = self.moteur
         {"expert": m.jouer_expert, "garde": m.garder, "robot": m.jouer}[self.joueur.currentData()](self.fenetres.currentData(), self.nom_jeu())
         self.boutons()
@@ -1463,15 +1583,17 @@ class PageJouer(QWidget):
         elif e.en_pause:
             message = "En pause : clique dans la fenêtre du jeu pour reprendre."
         elif e.mode == "observation":
-            message = "Je te regarde jouer… F2 si tu te loupes, F8 quand tu as fini."
+            message = raccourcis("Je te regarde jouer… {oups} si tu te loupes, {stop} quand tu as fini.")
         elif e.main_humaine:
-            message = "Tu as la main, je prends des notes. F2 si tu te loupes, F9 pour me la rendre."
+            message = raccourcis("Tu as la main, je prends des notes. {oups} si tu te loupes, {reprise} pour me la rendre.")
         else:
-            message = f"Je joue ! {e.pense}" if e.pense else "Je joue ! F9 pour me corriger, F8 pour m'arrêter."
+            message = f"Je joue ! {e.pense}" if e.pense else raccourcis("Je joue ! {reprise} pour me corriger, {stop} pour m'arrêter.")
+        if e.alerte and not e.en_pause:
+            message = f"⚠ {e.alerte}"
         if e.oups and e.mode in ("observation", "jeu"):
             message += f" Ratés oubliés : {e.oups:.0f} s."
         self.etat.setText(message)
-        changer(self.etat, "erreur", e.erreur)
+        changer(self.etat, "erreur", e.erreur or bool(e.alerte))
         for c, m in ((self.c_voir, "observation"), (self.c_apprendre, "apprentissage"), (self.c_jouer, "jeu")):
             changer(c, "courante", e.mode == m)
         self.barre.setVisible(e.mode == "apprentissage")
@@ -1535,7 +1657,7 @@ class DialogueRevoir(QDialog):
         self.session, d = session, sessions.charger_donnees(session["dossier"])
         self.images, self.noms = d["images"], d["noms"].tolist()
         self.tenues, self.humain, self.rates, self.avant = d["touches"] > 0, d["humain"], d["rates"].copy(), d["rates"].copy()
-        self.ips, self.i, self.debut_rate = session["ips"], 0, None
+        self.ips, self.i, self.debut_rate, self.pas = session["ips"], 0, None, 1
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 18)
         v.setSpacing(10)
@@ -1550,15 +1672,22 @@ class DialogueRevoir(QDialog):
         v.addWidget(self.frise)
         ligne = QHBoxLayout()
         self.b_lire = bouton("Lire", self.lire, "principal")
+        self.vitesse = choix_parmi([("Ralenti", 0.5), ("Vitesse x1", 1), ("Vitesse x2", 2), ("Vitesse x4", 4)], 1, lambda _: self._regler_vitesse())
+        self.b_film = bouton("Garder un film", self.garder_film)
+        self.b_film.setToolTip("Enregistre en GIF les 10 secondes autour de ce moment")
         self.b_coup = bouton("Coup suivant", self.coup_suivant)
         self.b_rate = bouton("Début du raté", self.marquer)
         self.b_effacer = bouton("Effacer ce raté", self.effacer)
         self.b_perdu = bouton("Où il était perdu", self.perdu_suivant)
-        for b in (self.b_lire, self.b_coup, self.b_perdu, self.b_rate, self.b_effacer):
+        for b in (self.b_lire, self.vitesse, self.b_coup, self.b_perdu, self.b_rate, self.b_effacer, self.b_film):
             ligne.addWidget(b)
         ligne.addStretch()
         ligne.addWidget(bouton("Fermer", self.accept))
         v.addLayout(ligne)
+        v.addWidget(texte("Au clavier : Espace pour lire ou mettre en pause, flèches pour avancer image par image, Maj + flèches pour sauter "
+                          "5 secondes, C pour le coup suivant, R pour marquer un raté.", "doux", True))
+        for b in self.findChildren(QPushButton) + [self.vitesse]:
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)        # sinon Espace appuierait sur un bouton
         self.coups = [c["image"] for c in session["coups"] or []]
         self.b_coup.setVisible(bool(self.coups))
         # Recalculé à chaque fois : un endroit montré depuis n'est plus un endroit inconnu.
@@ -1588,20 +1717,49 @@ class DialogueRevoir(QDialog):
         # Seules les parties où le joueur tenait les touches servent d'exemple.
         self.b_rate.setEnabled(bool(self.humain.any()))
 
+    def _regler_vitesse(self):
+        self.pas = 2 if self.vitesse.currentData() == 4 else 1      # au-delà de 30 images par seconde, on en saute
+        self.minuteur.setInterval(max(1, round(1000 * self.pas / self.ips / self.vitesse.currentData())))
+
+    def keyPressEvent(self, e):
+        saut = round(5 * self.ips) if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        dernier = len(self.images) - 1
+        actions = {Qt.Key.Key_Space: self.lire, Qt.Key.Key_Left: lambda: self.aller(max(0, self.i - saut)),
+                   Qt.Key.Key_Right: lambda: self.aller(min(dernier, self.i + saut)), Qt.Key.Key_Home: lambda: self.aller(0),
+                   Qt.Key.Key_End: lambda: self.aller(dernier), Qt.Key.Key_C: lambda: self.coups and self.coup_suivant(),
+                   Qt.Key.Key_R: lambda: self.b_rate.isEnabled() and self.marquer()}
+        if e.key() in actions:
+            actions[e.key()]()
+        else:
+            super().keyPressEvent(e)
+
+    def garder_film(self, chemin=None):
+        if self.minuteur.isActive():
+            self.lire()
+        chemin = chemin or QFileDialog.getSaveFileName(self, "Garder un film", str(Path.home() / "robot.gif"), "Film GIF (*.gif)")[0]
+        if not chemin:
+            return
+        try:
+            s = partage.film(self.images, self.tenues, self.noms, self.ips, self.i - 5 * self.ips, self.i + 5 * self.ips, chemin)
+            self.dit.setText(f"Film de {format_duree(s)} enregistré : {Path(chemin).name}")
+        except (OSError, ValueError) as x:
+            self.dit.setText(f"Je n'ai pas pu enregistrer le film : {x}")
+
     def lire(self):
         if self.minuteur.isActive():
             self.minuteur.stop()
         else:
             if self.i >= len(self.images) - 1:
                 self.aller(0)
-            self.minuteur.start(round(1000 / self.ips))
+            self._regler_vitesse()
+            self.minuteur.start()
         self.b_lire.setText("Pause" if self.minuteur.isActive() else "Lire")
 
     def _avancer(self):
         if self.i >= len(self.images) - 1:
             self.lire()
         else:
-            self.aller(self.i + 1)
+            self.aller(min(self.i + self.pas, len(self.images) - 1))
 
     def coup_suivant(self):
         """Se place une seconde et demie avant le prochain coup, pour voir comment il arrive."""
@@ -1743,11 +1901,24 @@ class VueProgression(QWidget):
             for e in journal])
 
 
+FILTRES = {
+    "Toutes les parties": lambda s: True,
+    "Mes parties": lambda s: s["auteur"] == "humain",
+    "Parties du robot": lambda s: s["auteur"] == "robot",
+    "Avec des coups reçus": lambda s: bool(s["coups"]),
+    "Avec une note": lambda s: bool(s["note"]),
+    "Exemples parfaits": lambda s: s["valeur"] == "modele",
+}
+VALEURS = [("Partie normale", "normale"), ("Exemple parfait : compte double", "modele"), ("À ignorer : ne l'apprends pas", "ignoree")]
+SIGNES = {"normale": "", "modele": "★ ", "ignoree": "✗ "}
+VIDE = "Aucune session pour l'instant.\nVa dans « Jouer » et montre-lui de quoi tu es capable !"
+
+
 class PageAnalyses(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("page")
-        self.toutes, self.courante = [], None
+        self.toutes, self.completes, self.courante = [], [], None
         h = QHBoxLayout(self)
         h.setContentsMargins(24, 20, 0, 20)
         h.setSpacing(14)
@@ -1760,6 +1931,8 @@ class PageAnalyses(QWidget):
         gauche.addWidget(self.jeux)
         self.b_progression = bouton("Voir sa progression", self.voir_progression, "principal")
         gauche.addWidget(self.b_progression)
+        self.filtre = choix_parmi([(t, t) for t in FILTRES], "Toutes les parties", lambda _: self._charger_liste())
+        gauche.addWidget(self.filtre)
         self.liste = QListWidget()
         self.liste.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.liste.currentRowChanged.connect(self._montrer)
@@ -1775,7 +1948,7 @@ class PageAnalyses(QWidget):
         col.setFixedWidth(230)
         h.addWidget(col)
 
-        contenu = QWidget()
+        contenu = self.contenu = QWidget()
         contenu.setObjectName("page")
         v = QVBoxLayout(contenu)
         v.setContentsMargins(0, 0, 24, 0)
@@ -1784,7 +1957,21 @@ class PageAnalyses(QWidget):
         v.addWidget(self.entete)
         tuiles = QHBoxLayout()
         tuiles.setSpacing(14)
-        self.t = {k: Tuile(n) for k, n in (("duree", "Temps joué"), ("coups", "Coups reçus"), ("appuis", "Appuis par minute"),
+        ligne = QHBoxLayout()
+        self.note = QLineEdit()
+        self.note.setObjectName("cherche")
+        self.note.setPlaceholderText("Ta note sur cette partie : boss du niveau 2, mal dormi…")
+        self.note.setMaxLength(200)
+        self.note.editingFinished.connect(self.noter)
+        self.valeur = choix_parmi(VALEURS, "normale", lambda x: self.modifier(valeur=x))
+        self.b_image = bouton("Garder l'image", self.garder_image)
+        self.b_image.setToolTip("Enregistre toute cette page en image")
+        v.addWidget(self.note)
+        ligne.addWidget(self.valeur)
+        ligne.addWidget(self.b_image)
+        ligne.addStretch()
+        v.addLayout(ligne)
+        self.t = {k: Tuile(n) for k, n in (("duree", "Temps joué"), ("donnes", "Coups donnés"), ("coups", "Coups reçus"), ("appuis", "Appuis par minute"),
                                           ("actif", "Temps actif"), ("dernier", "Certitude moyenne"))}
         for t in self.t.values():
             tuiles.addWidget(t, 1)
@@ -1800,6 +1987,11 @@ class PageAnalyses(QWidget):
         self.g_coups = GalerieCoups()
         self.c_coups.corps.addWidget(self.g_coups)
         v.addWidget(self.c_coups)
+
+        self.c_combat = Carte("Les attaques", "Combien de fois chaque touche a porté, d'après la vie de l'adversaire")
+        self.t_combat = VueProgression._table(["Touche", "Appuis", "Coups portés", "Réussite"])
+        self.c_combat.corps.addWidget(self.t_combat)
+        v.addWidget(self.c_combat)
 
         self.c_infos = Carte("Tes infos à l'écran", "Ce que j'ai lu au fil de la partie")
         self.g_infos = QGridLayout()
@@ -1857,8 +2049,7 @@ class PageAnalyses(QWidget):
         defile.setWidgetResizable(True)
         defile.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         defile.setWidget(contenu)
-        self.vide = texte("Aucune session pour l'instant.\nVa dans « Jouer » et montre-lui de quoi tu es capable !",
-                          "doux")
+        self.vide = texte(VIDE, "doux")
         self.vide.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pile = QStackedWidget()
         self.pile.addWidget(self.vide)
@@ -1881,25 +2072,28 @@ class PageAnalyses(QWidget):
         self._charger_liste()
 
     def _charger_liste(self):
-        self.toutes = sessions.lister(self.jeux.currentText())[::-1] if self.jeux.currentText() else []
+        self.completes = sessions.lister(self.jeux.currentText())[::-1] if self.jeux.currentText() else []
+        self.toutes = [s for s in self.completes if FILTRES[self.filtre.currentData()](s)]
+        self.vide.setText(VIDE if not self.completes else "Aucune partie ne correspond à ce filtre.")
         self.liste.blockSignals(True)
         self.liste.clear()
         for s in self.toutes:
             quand = datetime.fromisoformat(s["date"])
-            i = QListWidgetItem(f"{qui(s)}, {format_duree(s['duree'])}\n{quand:%d/%m/%Y à %H:%M}")
+            i = QListWidgetItem(f"{SIGNES[s['valeur']]}{qui(s)}, {format_duree(s['duree'])}\n{quand:%d/%m/%Y à %H:%M}")
             i.setSizeHint(QSize(0, 54))
+            i.setToolTip(s["note"])
             self.liste.addItem(i)
         self.liste.blockSignals(False)
         self.b_suppr.setEnabled(bool(self.toutes))
         self.b_revoir.setEnabled(bool(self.toutes))
-        self.b_progression.setEnabled(bool(self.toutes))
+        self.b_progression.setEnabled(bool(self.completes))
         self.pile.setCurrentIndex(1 if self.toutes else 0)
         if self.toutes:
             self.liste.setCurrentRow(0)
             self._montrer(0)
 
     def voir_progression(self):
-        self.progression.montrer(self.jeux.currentText(), self.toutes)
+        self.progression.montrer(self.jeux.currentText(), self.completes)
         self.pile.setCurrentIndex(2)
         self.liste.clearSelection()
         self.b_revoir.setEnabled(False)
@@ -1910,11 +2104,25 @@ class PageAnalyses(QWidget):
             return
         self.pile.setCurrentIndex(1)
         self.b_suppr.setEnabled(True)
-        self.b_revoir.setEnabled(True)
         s = self.courante = self.toutes[rang]
+        self.b_revoir.setEnabled(not s["allegee"])
+        self.b_revoir.setText("Images enlevées pour la place" if s["allegee"] else "Revoir cette partie")
+        self.note.setText(s["note"])
+        self.valeur.blockSignals(True)
+        self.valeur.setCurrentIndex(self.valeur.findData(s["valeur"]))
+        self.valeur.blockSignals(False)
+        self.valeur.setVisible(s["images_montrees"] > 0)      # une partie du robot sans correction n'apprend rien
+        c = s["combat"]
+        self.t["donnes"].setVisible(bool(c))
+        self.t["actif"].setVisible(not c)       # six tuiles ne tiennent pas en largeur
+        self.t["donnes"].valeur.setText(str(c["donnes"]) if c else "–")
+        lignes = [t for t in c["touches"] if t["touche"] or t["appuis"] >= 5] if c else []
+        self.c_combat.setVisible(bool(lignes))
+        VueProgression._remplir(self.t_combat, [[etiquette(t["nom"]), str(t["appuis"]), str(t["touche"]),
+                                                 f"{round(100 * min(1, t['touche'] / t['appuis']))} %"] for t in lignes])
         auteur = s["auteur"]
         autre = "robot" if auteur == "humain" else "humain"
-        autres = [a for a in self.toutes if a["auteur"] == autre and not a["expert"]]
+        autres = [a for a in self.completes if a["auteur"] == autre and not a["expert"]]
         quand = datetime.fromisoformat(s["date"])
         self.entete.setText(f"{'Ta partie' if auteur == 'humain' else 'Garde' if s['garde'] else 'Partie du bot expert' if s['expert'] else 'Partie du robot'} du {quand:%d/%m/%Y à %H:%M}")
         self.t["duree"].valeur.setText(format_duree(s["duree"]))
@@ -1972,17 +2180,233 @@ class PageAnalyses(QWidget):
         self.table.setVisible(montrer)
         self.b_table.setText("Masquer le tableau" if montrer else "Voir le tableau des touches")
 
-    def revoir(self):
-        rang = self.toutes.index(self.courante)
-        DialogueRevoir(self.window(), self.courante).exec()
+    def noter(self):
+        if self.courante and self.note.text().strip() != self.courante["note"]:
+            self.modifier(note=self.note.text().strip())
+
+    def modifier(self, **champs):
+        if not self.courante:
+            return
+        try:
+            sessions.modifier(self.courante["dossier"], **champs)
+        except OSError as x:
+            QMessageBox.warning(self, "Partie", f"Je n'ai pas pu l'enregistrer : {x}")
+        self._recharger()
+
+    def _recharger(self):
+        """Relit la liste en restant sur la même partie."""
+        dossier = self.courante["dossier"]
         self._charger_liste()
-        self.liste.setCurrentRow(rang)
+        rang = next((k for k, s in enumerate(self.toutes) if s["dossier"] == dossier), None)
+        if rang is not None:
+            self.liste.setCurrentRow(rang)
+
+    def garder_image(self, chemin=None):
+        chemin = chemin or QFileDialog.getSaveFileName(self, "Garder l'image", str(Path.home() / "analyse.png"), "Image (*.png)")[0]
+        if chemin and not self.contenu.grab().save(chemin):
+            QMessageBox.warning(self, "Image", "Je n'ai pas pu enregistrer l'image ici. Choisis un autre dossier.")
+
+    def revoir(self):
+        DialogueRevoir(self.window(), self.courante).exec()
+        self._recharger()
 
     def supprimer(self):
         if self.courante and QMessageBox.question(
                 self, "Supprimer", "Supprimer définitivement cette session ?") == QMessageBox.StandardButton.Yes:
             sessions.supprimer(self.courante["dossier"])
             self.ouvrir()
+
+
+class PageReglages(QWidget):
+    def __init__(self, fenetre):
+        super().__init__()
+        self.setObjectName("page")
+        self.fenetre, self.fil, self.resultats = fenetre, None, None
+        tout = QVBoxLayout(self)
+        tout.setContentsMargins(24, 20, 0, 20)
+        tout.setSpacing(14)
+        tout.addWidget(texte("Réglages", "titre"))
+        contenu = QWidget()
+        contenu.setObjectName("page")
+        v = QVBoxLayout(contenu)
+        v.setContentsMargins(0, 0, 24, 0)
+        v.setSpacing(14)
+        d = reglages.charger()
+
+        c = Carte("Pendant le jeu", "Choisis des touches dont ton jeu ne se sert pas")
+        g = QGridLayout()
+        g.setHorizontalSpacing(14)
+        self.touches = {}
+        for k, (a, titre) in enumerate(reglages.ACTIONS.items()):
+            self.touches[a] = choix_parmi([(t, t) for t in reglages.RACCOURCIS], d[a], lambda _: self._changer_touches())
+            g.addWidget(texte(titre, "doux"), 0, k)
+            g.addWidget(self.touches[a], 1, k)
+        c.corps.addLayout(g)
+        self.dit_touches = texte("", "retour", True)
+        self.dit_touches.hide()
+        c.corps.addWidget(self.dit_touches)
+        self.sons = case("Petits sons quand il commence, te rend la main ou s'arrête", d["sons"], lambda x: reglages.changer(sons=x))
+        c.corps.addWidget(self.sons)
+        v.addWidget(c)
+
+        c = Carte("Entraînement")
+        self.auto = case("S'entraîner tout seul dès que j'ai fini de lui montrer une partie", d["auto"], lambda x: reglages.changer(auto=x))
+        self.doux = case("En douceur : un seul cœur du processeur, plus long, mais le PC reste utilisable", d["doux"], lambda x: reglages.changer(doux=x))
+        c.corps.addWidget(self.auto)
+        c.corps.addWidget(self.doux)
+        v.addWidget(c)
+
+        c = Carte("Mes jeux", "Faire de la place enlève les images des vieilles parties du robot. Leurs analyses restent, et tes parties ne sont "
+                              "jamais touchées")
+        self.table = VueProgression._table(["Jeu", "Place prise", "Récupérable"])
+        self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.itemSelectionChanged.connect(self._boutons)
+        c.corps.addWidget(self.table)
+        ligne = QHBoxLayout()
+        self.b_alleger = bouton("Faire de la place", self.alleger)
+        self.b_exporter = bouton("Sauvegarder ce jeu", self.exporter)
+        self.b_copier = bouton("Copier ses réglages vers…", self.copier)
+        self.b_importer = bouton("Remettre une sauvegarde", self.importer)
+        for b in (self.b_alleger, self.b_exporter, self.b_copier, self.b_importer):
+            ligne.addWidget(b)
+        ligne.addStretch()
+        c.corps.addLayout(ligne)
+        self.dit_jeux = texte("", "retour", True)
+        self.dit_jeux.hide()
+        c.corps.addWidget(self.dit_jeux)
+        v.addWidget(c)
+
+        c = Carte("Un problème ?", "Je vérifie que je vois ton jeu, que je sais lire, que ton PC suit… Le rapport reste chez toi tant que tu ne "
+                                   "l'envoies pas")
+        ligne = QHBoxLayout()
+        self.b_verifier = bouton("Tout vérifier", self.verifier, "principal")
+        self.b_rapport = bouton("Copier le rapport", self.copier_rapport)
+        self.b_rapport.setEnabled(False)
+        ligne.addWidget(self.b_verifier)
+        ligne.addWidget(self.b_rapport)
+        ligne.addStretch()
+        c.corps.addLayout(ligne)
+        self.bilan = texte("", "", True)
+        self.bilan.hide()
+        c.corps.addWidget(self.bilan)
+        v.addWidget(c)
+        v.addStretch()
+        defile = QScrollArea()
+        defile.setWidgetResizable(True)
+        defile.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        defile.setWidget(contenu)
+        tout.addWidget(defile, 1)
+        self.attente = QTimer(self, interval=100, timeout=self._bilan_pret)
+
+    @staticmethod
+    def _dire(etiquette_, t, erreur=False):
+        etiquette_.setText(t)
+        etiquette_.setVisible(bool(t))
+        changer(etiquette_, "erreur", erreur)
+
+    def _changer_touches(self):
+        try:
+            reglages.changer(**{a: c.currentData() for a, c in self.touches.items()})
+        except ValueError as x:
+            return self._dire(self.dit_touches, f"{x} Je garde les anciennes.", True)
+        relire_raccourcis()
+        self.fenetre.jouer.ecrire_raccourcis()
+        self._dire(self.dit_touches, "C'est noté, elles marcheront dès la prochaine partie.")
+
+    def ouvrir(self):
+        garde_ = self._jeu()
+        self.jeux = archives.place()
+        VueProgression._remplir(self.table, [[j, octets(p), octets(l) if l else "–"] for j, p, l in self.jeux])
+        self.table.setVisible(bool(self.jeux))
+        k = next((k for k, x in enumerate(self.jeux) if x[0] == (garde_ or self.fenetre.jouer.nom_jeu())), 0)
+        if self.jeux:
+            self.table.selectRow(k)
+        self._boutons()
+
+    def _jeu(self):
+        k = self.table.currentRow()
+        return self.table.item(k, 0).text() if k >= 0 and self.table.item(k, 0) else ""
+
+    def _boutons(self):
+        libre, jeu = not self.fenetre.moteur.occupe, self._jeu()
+        a_liberer = next((l for j, _, l in getattr(self, "jeux", []) if j == jeu), 0)
+        self.b_alleger.setEnabled(libre and a_liberer > 0)
+        self.b_exporter.setEnabled(libre and bool(jeu))
+        self.b_copier.setEnabled(libre and bool(jeu) and bool(archives.reglages_copiables(jeu)))
+        self.b_importer.setEnabled(libre)
+
+    def _travailler(self, action):
+        """Lance une opération sur les fichiers et dit comment ça s'est passé."""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            dit, erreur = action(), False
+        except (OSError, ValueError) as x:
+            dit, erreur = f"Ça n'a pas marché : {x}", True
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.ouvrir()
+        self._dire(self.dit_jeux, dit, erreur)
+        self.fenetre.jouer.actualiser()
+
+    def alleger(self):
+        jeu = self._jeu()
+        if QMessageBox.question(self, "Faire de la place", f"Enlever les images des vieilles parties du robot sur {jeu} ? Leurs analyses restent, "
+                                "mais tu ne pourras plus les revoir.") == QMessageBox.StandardButton.Yes:
+            self._travailler(lambda: f"{octets(archives.alleger(jeu))} de libérés.")
+
+    def exporter(self, chemin=None):
+        jeu = self._jeu()
+        chemin = chemin or QFileDialog.getSaveFileName(self, "Sauvegarder", str(Path.home() / f"{jeu}.zip"), "Sauvegarde (*.zip)")[0]
+        if chemin:
+            self._travailler(lambda: f"{jeu} est sauvegardé : {octets(archives.exporter(jeu, chemin))}. Mets ce fichier sur une clé USB, par exemple.")
+
+    def importer(self, chemin=None):
+        chemin = chemin or QFileDialog.getOpenFileName(self, "Remettre une sauvegarde", str(Path.home()), "Sauvegarde (*.zip)")[0]
+        if chemin:
+            self._travailler(lambda: f"C'est remis, sous le nom « {archives.importer(chemin)} ».")
+
+    def copier(self, vers=None):
+        jeu = self._jeu()
+        autres = [j for j in sessions.lister_jeux() if j != jeu]
+        if vers is None:
+            vers, ok = QInputDialog.getItem(self, "Copier les réglages", f"Copier {', '.join(archives.reglages_copiables(jeu)).lower()} de {jeu} vers "
+                                            "ce jeu. Ses propres réglages seront remplacés.", autres, 0, True)
+            if not ok or not vers.strip():
+                return
+        self._travailler(lambda: f"Copié vers {vers} : {', '.join(archives.copier_reglages(jeu, vers)).lower() or 'rien'}.")
+
+    def verifier(self):
+        jouer = self.fenetre.jouer
+        fen, jeu, systeme = jouer.fenetres.currentData(), jouer.nom_jeu(), type(jouer.systeme)
+        self.resultats = None
+
+        def faire():
+            try:
+                self.resultats = diagnostic.verifier(systeme, Capteur, fen, jeu)
+            except Exception as x:
+                diagnostic.noter_erreur("vérification")
+                self.resultats = [(diagnostic.MAUVAIS, f"La vérification a échoué : {x}")]
+        self.b_verifier.setEnabled(False)
+        self._dire(self.bilan, "Je vérifie…")
+        self.fil = threading.Thread(target=faire, daemon=True)
+        self.fil.start()
+        self.attente.start()
+
+    def _bilan_pret(self):
+        if self.resultats is None:
+            return
+        self.attente.stop()
+        self.b_verifier.setEnabled(True)
+        self.b_rapport.setEnabled(True)
+        signes = {diagnostic.BON: "✓", diagnostic.MOYEN: "⚠", diagnostic.MAUVAIS: "✗"}
+        self.bilan.setText("\n".join(f"{signes[e]} {t}" for e, t in self.resultats))
+
+    def copier_rapport(self):
+        QApplication.clipboard().setText(diagnostic.rapport(self.resultats))
+        self.b_rapport.setText("Copié !")
+        QTimer.singleShot(1500, lambda: self.b_rapport.setText("Copier le rapport"))
 
 
 class Fenetre(QMainWindow):
@@ -1992,10 +2416,14 @@ class Fenetre(QMainWindow):
         self.resize(1180, 780)
         self.moteur = Moteur()
         self.fini_vu = 0
+        relire_raccourcis()
+        retrouvees = secours.recuperer()
         self.jouer, self.analyses = PageJouer(self.moteur, creer_systeme()), PageAnalyses()
         self.pages = QStackedWidget()
         self.pages.addWidget(self.jouer)
         self.pages.addWidget(self.analyses)
+        self.reglages = PageReglages(self)
+        self.pages.addWidget(self.reglages)
 
         barre = QWidget()
         barre.setObjectName("barre")
@@ -2007,7 +2435,8 @@ class Fenetre(QMainWindow):
         logo.setContentsMargins(12, 0, 0, 12)
         b.addWidget(logo)
         self.nav = [bouton("Jouer", lambda: self.aller(0), "nav"),
-                    bouton("Analyses", lambda: self.aller(1), "nav")]
+                    bouton("Analyses", lambda: self.aller(1), "nav"),
+                    bouton("Réglages", lambda: self.aller(2), "nav")]
         for n in self.nav:
             n.setCheckable(True)
             b.addWidget(n)
@@ -2025,6 +2454,8 @@ class Fenetre(QMainWindow):
         h.addWidget(self.pages, 1)
         self.setCentralWidget(centre)
         self.aller(0)
+        if retrouvees:
+            self.moteur.etat.message = "J'ai retrouvé " + ", ".join(f"{format_duree(s)} de {j}" for j, s in retrouvees) + ", coupé par un plantage."
         self.minuteur = QTimer(self, interval=100, timeout=self.tic)
         self.minuteur.start()
 
@@ -2034,6 +2465,8 @@ class Fenetre(QMainWindow):
             n.setChecked(k == i)
         if i == 1:
             self.analyses.ouvrir(self.jouer.nom_jeu())
+        elif i == 2:
+            self.reglages.ouvrir()
 
     def tic(self):
         self.jouer.tic()
@@ -2043,6 +2476,9 @@ class Fenetre(QMainWindow):
             self.jouer.rafraichir()
             if e.derniere_session:  # une partie vient de finir : place aux analyses
                 self.aller(1)
+                if (self.jouer.vient_de_montrer and reglages.charger()["auto"] and self.jouer.b_apprendre.isEnabled()):
+                    self.jouer.apprendre()
+            self.jouer.vient_de_montrer = False
             if e.questions:
                 self.jouer.voir_questions()
                 QApplication.alert(self)    # l'appli clignote dans la barre des tâches
@@ -2056,6 +2492,13 @@ def lancer():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
+    def grave(genre, x, trace):      # une erreur dans l'interface ne doit pas passer inaperçue
+        try:
+            raise x.with_traceback(trace)
+        except genre:
+            diagnostic.noter_erreur("interface")
+        sys.__excepthook__(genre, x, trace)
+    sys.excepthook = grave
     f = Fenetre()
     f.show()
     if os.environ.get("RBT_ESSAI"):  # examen automatique : on vérifie juste que tout s'ouvre

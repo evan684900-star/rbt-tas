@@ -1,9 +1,5 @@
 """Les touches suivies par le robot : nom interne, code Windows, nom X11, étiquette."""
 
-TOUCHE_ARRET = "F8"
-TOUCHE_REPRISE = "F9"
-TOUCHE_OUPS = "F2"
-
 _SPECIALES = {
     "GAUCHE": (0x25, "Left", "←"),
     "HAUT": (0x26, "Up", "↑"),

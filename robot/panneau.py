@@ -3,7 +3,7 @@
 Chaque case montre le milieu du dessin de l'objet, deux fois plus grand que nature : on la reconnaît au pixel près.
 Un clic gauche sur une case ouvre l'objet, un second clic le referme.
 """
-import cv2
+from .vision import cv2
 import numpy as np
 from PIL import Image
 

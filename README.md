@@ -11,6 +11,16 @@ Un robot qui te regarde jouer, apprend, puis joue à ta place. Pour Windows.
 Pour l'essayer sans risque, lance le petit jeu fourni dans un terminal ouvert dans le dossier :
 `.venv\Scripts\python.exe jeu_test\attrape.py`
 
+## Réglages
+
+- **Tes touches** : change `F8`, `F9` et `F2` si ton jeu s'en sert déjà. Les autres pages de ce guide citent celles d'origine.
+- **Petits sons** quand il commence, te rend la main ou s'arrête.
+- **S'entraîner tout seul** dès que tu as fini de lui montrer une partie.
+- **En douceur** : l'entraînement n'occupe qu'un cœur du processeur. C'est plus long, mais le PC reste utilisable.
+- **Mes jeux** : la place prise par chaque jeu. **Faire de la place** enlève les images des vieilles parties du robot, jamais les
+  tiennes. **Sauvegarder ce jeu** met tout dans un fichier `.zip`, et **Remettre une sauvegarde** ne remplace jamais rien.
+- **Tout vérifier** : ce qui marche et ce qui coince, avec un rapport à copier si tu demandes de l'aide. Rien n'est envoyé tout seul.
+
 ## Utilisation
 
 1. Mets ton jeu en **mode fenêtré**, puis choisis sa fenêtre dans l'appli.
@@ -44,6 +54,7 @@ Il affiche aussitôt ce qu'il lit, pour que tu vérifies. Un nombre, une barre o
 |---|---|
 | **Ma vie** | si elle baisse, la seconde d'avant était une erreur : il ne la copie pas |
 | **Une info utile** (munitions, énergie…) | il s'en sert pour décider, par exemple recharger à 0 |
+| **La vie de l'adversaire** | il s'en sert pour jouer, et fait le bilan de vos combats |
 | **Un résultat** (score, argent…) | il le suit dans les analyses, sans s'en servir pour jouer |
 
 - Règle les zones **avant** de lui montrer tes parties : il ne peut pas relire les anciennes.
@@ -54,10 +65,28 @@ Il affiche aussitôt ce qu'il lit, pour que tu vérifies. Un nombre, une barre o
 La page **Analyses** montre pour chaque partie où et comment les coups sont tombés, l'évolution de tes
 infos, le rythme, les touches utilisées, les zones animées de l'écran, et compare le robot à toi.
 
+Une partie coupée par un plantage n'est pas perdue : à la prochaine ouverture, il la retrouve, à une minute près.
+
+### Les combats
+
+Entoure **ta vie** et **la vie de l'adversaire** avant de lui montrer tes combats. **Analyses** compte alors les coups donnés
+et reçus, les duels gagnés, les ripostes, et dit quelle touche porte le plus souvent.
+
+Son **caractère** se choisit à l'étape 3 :
+
+| Caractère | Ce qu'il fait |
+|---|---|
+| **Posé** | il n'agit que s'il est aussi sûr que toi |
+| **Normal** | il ose davantage. Dans 8 duels d'essai : 42 % de coups donnés en plus, 42 % de coups reçus en moins |
+| **Fonceur** | il ose encore plus, même les clics de la souris. Déconseillé s'il y a des bêtes ou des alliés à épargner |
+
 ### Voir s'il progresse
 
 Dans **Analyses** :
 
+- **Exemple parfait** : une partie dont tu es fier compte double à l'entraînement. **À ignorer** : il n'en apprend rien.
+- **Revoir cette partie** se pilote au clavier (Espace, flèches, `C`, `R`), au ralenti ou jusqu'à 4 fois plus vite. **Garder un
+  film** enregistre 10 secondes en GIF.
 - **Voir sa progression** : ses parties et ses entraînements au fil du temps, ses records, et **ce qui l'aiderait le
   plus** (plus de jeu à étudier, une touche trop rare, une info à entourer…).
 - **Revoir cette partie** : l'écran tel que le robot le voit, avec les coups reçus. Tu peux y marquer un raté après

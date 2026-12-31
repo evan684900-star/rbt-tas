@@ -115,11 +115,11 @@ class Carte:
     def du_jeu(cls, jeu, stop=lambda: False):
         """La carte à jour de toutes les parties. Une partie supprimée fait repartir de zéro."""
         c = cls.charger(jeu)
-        liste = [s for s in sessions.lister(jeu) if not s["garde"] and not s["expert"]]
+        liste = [s for s in sessions.lister(jeu) if not s["garde"] and not s["expert"] and s["valeur"] != "ignoree"]
         noms = [s["dossier"].replace("\\", "/").rsplit("/", 1)[-1] for s in liste]
         if not set(c.etudiees) <= set(noms):
             c = cls()
-        neuves = [(n, s) for n, s in zip(noms, liste) if n not in c.etudiees]
+        neuves = [(n, s) for n, s in zip(noms, liste) if n not in c.etudiees and not s["allegee"]]
         for n, s in neuves:
             if stop():
                 break

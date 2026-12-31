@@ -2,6 +2,7 @@
 
 L'interface lit simplement `moteur.etat` plusieurs fois par seconde.
 """
+import shutil
 import threading
 import time
 import traceback
@@ -12,8 +13,9 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import carte, consignes, ecrit, experts, garde, infos, manette, questions, raisons, sessions, souvenirs
+from . import carte, consignes, diagnostic, ecrit, experts, garde, infos, manette, questions, raisons, reglages, sessions, sons, souvenirs
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
+from .secours import Secours
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
 from .vie import coups
@@ -21,7 +23,9 @@ from .vie import coups
 TAILLE = 84
 OUPS = 3 * IPS      # F2 efface les 3 dernières secondes
 MAX_VUES = 80       # captures de coups gardées par session
-MAX_MINUTES = 45  # au-delà, la session prendrait trop de mémoire
+MAX_MINUTES = 45    # au-delà, la partie est rangée en plusieurs morceaux : tout garder en mémoire serait trop lourd
+ABRI = 60 * IPS     # la partie en cours est mise à l'abri chaque minute
+PLACE = 150_000_000 # octets libres exigés avant de commencer
 
 
 @dataclass
@@ -39,6 +43,7 @@ class Etat:
     touches: set = field(default_factory=set)
     certitude: float | None = None
     perdu: float = 0.0          # secondes passées devant des écrans que le joueur n'a jamais montrés
+    alerte: str = ""            # ce qui empêche le robot de bien voir
     pense: str = ""             # pourquoi le robot fait ce qu'il fait
     progres: float = 0.0
     reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
@@ -61,6 +66,83 @@ class Capteur:
     def reduire(image):
         petite = image.resize((TAILLE, TAILLE), Image.Resampling.BILINEAR, reducing_gap=2.0)
         return np.asarray(petite.convert("L"), np.uint8)
+
+
+def _verifier_place():
+    racine = sessions.RACINE if sessions.RACINE.exists() else sessions.RACINE.parent
+    if shutil.disk_usage(racine).free < PLACE:
+        raise DonneesInsuffisantes("Il ne reste presque plus de place sur le disque. Va dans « Réglages », « Faire de la place », ou supprime "
+                                   "des fichiers, sinon la partie serait perdue.")
+
+
+class Prise:
+    """Tout ce qui est noté pendant une partie."""
+
+    def __init__(self, jeu, auteur, expert, garde):
+        self.jeu, self.auteur, self.expert, self.garde = jeu, auteur, expert, garde
+        self.images, self.touches, self.temps, self.segments, self.humain, self.rates = [], [], [], [], [], []
+        self.souris, self.lectures, self.certitudes = [], [], []
+        self.film, self.vues, self.ecran = deque(maxlen=IPS), [], None
+        self.zones, self.zone_vie, self.secours, self.erreur, self.dossier = [], None, None, None, None
+        self.avant, self.coups_avant, self.oups_avant = 0.0, 0, 0.0     # ce que comptaient les morceaux précédents
+
+    def ouvrir(self, zones, zone_vie):
+        self.zones, self.zone_vie = zones, zone_vie
+        self.secours = Secours(self.jeu, self.auteur, NOMS, zones, IPS, self.expert, self.garde)
+
+    def suite(self):
+        """Un nouveau morceau de la même partie."""
+        p = Prise(self.jeu, self.auteur, self.expert, self.garde)
+        p.avant, p.oups_avant = self.avant + len(self.images) / IPS, self.oups_avant + sum(self.rates) / IPS
+        p.coups_avant = self.coups_avant + (self.compter_coups() if self.zone_vie else 0)
+        p.ouvrir(self.zones, self.zone_vie)
+        return p
+
+    def noter(self, image, touches, temps, segment, humain, souris, lues):
+        self.images.append(image)
+        self.touches.append(touches)
+        self.temps.append(temps)
+        self.segments.append(segment)
+        self.humain.append(humain)
+        self.rates.append(False)
+        self.souris.append(souris)
+        self.lectures.append(lues)
+
+    def abriter(self):
+        if self.secours:
+            self.secours.abriter(images=self.images, touches=self.touches, temps=self.temps, segments=self.segments, humain=self.humain,
+                                 rates=self.rates, souris=self.souris, lectures=self.lectures)
+
+    def jeter(self):
+        if self.secours:
+            self.secours.finir()
+
+    def _vies(self):
+        return np.array([l[self.zones.index(self.zone_vie)] for l in self.lectures], np.float32)
+
+    def compter_coups(self):
+        """Nombre de coups reçus. Garde aussi l'écran d'un tiers de seconde avant chaque nouveau coup."""
+        recus = [i for i, _ in coups(self._vies(), self.zone_vie.type == "nombre")]
+        for i in recus:
+            if self.film and i - 5 >= self.film[0][0] and len(self.vues) < MAX_VUES and not any(abs(i - k) < 6 for k, _ in self.vues):
+                self.vues.append((i, min(self.film, key=lambda f: abs(f[0] - (i - 5)))[1]))
+        return len(recus)
+
+    def enregistrer(self):
+        """Renvoie le dossier, ou None si le disque refuse : les morceaux à l'abri restent alors pour la prochaine fois."""
+        try:
+            self.dossier = str(sessions.enregistrer(
+                self.jeu, self.auteur, np.stack(self.images), np.array(self.touches, np.uint8), np.array(self.temps),
+                np.array(self.segments), NOMS, np.array(self.certitudes, np.float32), self.ecran, IPS, np.array(self.humain), self.expert,
+                np.array(self.rates), self._vies() if self.zone_vie else None, self.vues, bool(self.zone_vie) and self.zone_vie.type == "nombre",
+                list(zip(self.zones, np.array(self.lectures, np.float32).T)), self.souris, self.garde))
+        except OSError as x:
+            self.erreur = x
+            self.abriter()
+            self.secours.finir(garder=True)
+            return None
+        self.secours.finir()
+        return self.dossier
 
 
 class Moteur:
@@ -114,7 +196,8 @@ class Moteur:
                 e.message, e.erreur = str(x), True
             except Exception as x:  # l'appli doit survivre et dire ce qui cloche
                 traceback.print_exc()
-                e.message, e.erreur = f"Aïe, une erreur : {x}", True
+                diagnostic.noter_erreur(mode)
+                e.message, e.erreur = f"Aïe, une erreur : {x}. Clique sur « Tout vérifier » dans « Réglages » pour copier le rapport.", True
             e.mode, e.touches = "repos", set()
             e.fini += 1
 
@@ -134,7 +217,7 @@ class Moteur:
             if passe > 5 and part > depart[0]:
                 e.reste = passe * (1 - part) / (part - depart[0])
 
-        c = entrainer(jeu, progres, self._stop.is_set)
+        c = entrainer(jeu, progres, self._stop.is_set, doux=reglages.charger()["doux"])
         trouvees = [] if c is None else raisons.comprendre(jeu, self._stop.is_set)
         if c is not None:
             carte.Carte.du_jeu(jeu, self._stop.is_set)      # prête d'avance : il jouera sans attendre
@@ -164,6 +247,7 @@ class Moteur:
         guide = carte.Guide.du_jeu(jeu, self._stop.is_set)
         self.etat.message = ""
         cerveau.leger()
+        cerveau.audace = reglages.CARACTERES[reglages.du_jeu(jeu)["caractere"]]
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
         memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
         if memoire:
@@ -205,7 +289,7 @@ class Moteur:
                 if reflexion.pense:
                     self.etat.pense, dit = reflexion.pense, t
                 elif perdu:
-                    self.etat.pense = "Tu ne m'as jamais montré ça : je ne sais pas quoi faire. F9 pour me montrer."
+                    self.etat.pense = f"Tu ne m'as jamais montré ça : je ne sais pas quoi faire. {reglages.touche('reprise')} pour me montrer."
                 elif t - dit > 2:       # le temps de lire
                     self.etat.pense = ""
             return touches, certitude, vise
@@ -248,7 +332,7 @@ class Moteur:
             return touches, certitude, vise
 
         try:
-            self._boucle(fenetre, jeu, corrige, expert)
+            self._boucle(fenetre, jeu, corrige, expert, minutes=reglages.charger()["duree"])
         finally:
             if yeux:
                 yeux.fermer()
@@ -270,7 +354,7 @@ class Moteur:
         def decider(image, petite, reprise, lues):
             if self.etat.main_humaine:
                 mission.pause()
-                self.etat.message = "À toi ! F9 pour que je reprenne la mission."
+                self.etat.message = f"À toi ! {reglages.touche('reprise')} pour que je reprenne la mission."
                 return set(), None, None
             choix = mission.decider(image, reprise)
             self.etat.message = mission.dit
@@ -281,32 +365,37 @@ class Moteur:
         self._boucle(fenetre, jeu, decider, True)
         self.etat.message = mission.resultat or "Mission interrompue."
 
-    def _boucle(self, fenetre, jeu, decider, expert=False, en_garde=False):
+    def _boucle(self, fenetre, jeu, decider, expert=False, en_garde=False, minutes=0):
         """Boucle commune. Sans `decider` on note les touches du joueur, avec on joue.
 
-        En jeu, F9 rend la main au joueur puis la reprend : ses corrections
-        servent ensuite d'exemples, pile là où le robot se trompait.
+        En jeu, la touche « reprendre la main » donne le clavier au joueur puis le reprend : ses corrections
+        servent ensuite d'exemples, pile là où le robot se trompait. minutes : durée de la partie, 0 sans limite.
         """
-        e, sys_, capteur = self.etat, creer_systeme(), Capteur()
+        e, sys_, capteur, regles = self.etat, creer_systeme(), Capteur(), reglages.charger()
+        _verifier_place()
         pad, traduction, pad_vu = manette.Manette(), manette.charger(jeu), False
-        images, touches, temps, segments, certitudes, humain, rates, souris = [], [], [], [], [], [], [], []
-        lecteur, zone_vie, lectures, film, vues = None, None, [], deque(maxlen=IPS), []
+        p, faites, rangements = Prise(jeu, "robot" if decider else "humain", expert, en_garde), 0, []
+        lecteur, zone_vie = None, None
         avant, f9_avant, f2_avant, dernier_oups = set(), False, False, -99
         e.main_humaine = decider is None
-        recents = deque()
-        tenues, segment, en_cours, ecran = set(), 0, False, None
+        recents, rythme = deque(), deque(maxlen=5 * IPS)
+        tenues, segment, en_cours, unies, uniformes = set(), 0, False, 0, 0
         depart = prochain = time.perf_counter()
         raison = ""
+
+        def son(nom):
+            sons.jouer(nom, regles["sons"])
 
         def relacher():
             for t in list(tenues):
                 sys_.envoyer(t, False)
             tenues.clear()
 
-        sys_.arret_demande()  # oublie un vieil appui sur F8 ou F9
+        sys_.arret_demande()  # oublie un vieil appui sur nos touches
         sys_.reprise_enfoncee()
         sys_.oups_enfoncee()
         sys_.activer(fenetre)
+        son("depart")
         try:
             while not self._stop.is_set():
                 prochain += 1 / IPS
@@ -325,24 +414,27 @@ class Moteur:
                     # Jamais de touche lue ni envoyée en dehors du jeu.
                     relacher()
                     e.en_pause, e.touches, en_cours = True, set(), False
+                    rythme.clear()
                     continue
                 f9 = sys_.reprise_enfoncee()
                 if decider and f9 and not f9_avant:
                     relacher()
                     e.main_humaine = not e.main_humaine
+                    son("a_toi" if e.main_humaine else "a_moi")
                     sys_.touches_enfoncees(NOMS)
                 f9_avant = f9
                 f2 = sys_.oups_enfoncee()
                 if f2 and not f2_avant:
                     # Deux appuis de suite : on remonte 3 secondes plus loin.
-                    fin = len(rates)
+                    fin = len(p.rates)
                     if fin - dernier_oups < IPS:
-                        while fin and (rates[fin - 1] or not humain[fin - 1] or fin > dernier_oups):
+                        while fin and (p.rates[fin - 1] or not p.humain[fin - 1] or fin > dernier_oups):
                             fin -= 1
-                    for k in range(max(0, fin - OUPS), len(rates)):
-                        rates[k] = humain[k]
-                    dernier_oups = len(rates)
-                    e.oups = sum(rates) / IPS
+                    for k in range(max(0, fin - OUPS), len(p.rates)):
+                        p.rates[k] = p.humain[k]
+                    dernier_oups = len(p.rates)
+                    e.oups = p.oups_avant + sum(p.rates) / IPS
+                    son("oups")
                 f2_avant = f2
                 reprise = not en_cours
                 if not en_cours:
@@ -357,6 +449,7 @@ class Moteur:
                     lecteur = infos.Lecteur(infos.a_surveiller(jeu, image.size))
                     echelle = infos.Echelle(jeu, lecteur.zones)
                     zone_vie = next((z for z in lecteur.zones if z.role == "vie"), None)
+                    p.ouvrir(lecteur.zones, zone_vie)
                 lues = lecteur.lire(image)
                 vraies = echelle.appliquer(lues)
                 e.infos = [(z, vraies[z.nom]) for z in lecteur.zones]
@@ -378,7 +471,7 @@ class Moteur:
                     tenues.clear()
                     tenues.update(voulues)
                     if certitude is not None:
-                        certitudes.append(certitude)
+                        p.certitudes.append(certitude)
                         e.certitude = certitude
                 else:
                     voulues = sys_.touches_enfoncees(NOMS)
@@ -388,71 +481,83 @@ class Moteur:
                     pad_vu |= bool(boutons)
                     voulues |= manette.traduire(boutons, traduction)
 
-                lectures.append([np.nan if v is None else v for v in lues.values()])
-                if zone_vie:
-                    if len(images) % 3 == 0:
-                        film.append((len(images), image.resize((400, max(1, round(400 * image.height / image.width))),
+                if zone_vie and len(p.images) % 3 == 0:
+                    p.film.append((len(p.images), image.resize((400, max(1, round(400 * image.height / image.width))),
                                                                Image.Resampling.BILINEAR, reducing_gap=1.5)))
                 x, y = sys_.curseur()
                 x, y = (x - zone[0]) / zone[2], (y - zone[1]) / zone[3]
-                souris.append((x, y) if 0 <= x < 1 and 0 <= y < 1 else (np.nan, np.nan))
-                images.append(petite)
-                touches.append([n in voulues for n in NOMS])
-                humain.append(e.main_humaine)
-                rates.append(False)
-                temps.append(maintenant - depart)
-                segments.append(segment)
+                p.noter(petite, [n in voulues for n in NOMS], maintenant - depart, segment, e.main_humaine,
+                        (x, y) if 0 <= x < 1 and 0 <= y < 1 else (np.nan, np.nan), [np.nan if v is None else v for v in lues.values()])
+                n = len(p.images)
 
                 recents.extend([maintenant] * len(voulues - avant))
                 while recents and recents[0] < maintenant - 10:
                     recents.popleft()
                 avant = set(voulues)
                 e.touches = avant
-                e.duree = len(images) / IPS
-                if zone_vie and len(images) % IPS == 0:
-                    self._compter_coups(self._vies(lecteur, zone_vie, lectures), zone_vie, film, vues)
+                e.duree = p.avant + n / IPS
+                if zone_vie and n % IPS == 0:
+                    e.coups = p.coups_avant + p.compter_coups()
                 e.appuis_minute = len(recents) * 60 / min(10, max(e.duree, 1))
-                if len(images) % 3 == 1:
+
+                rythme.append(maintenant)
+                unie = int(petite.max()) - int(petite.min()) <= 3
+                unies, uniformes = (unies + 1 if unie else 0), uniformes + unie
+                alerte = ""
+                if unies >= 5 * IPS:
+                    alerte = ("Je ne vois qu'un écran noir ou uni. Mets le jeu en mode fenêtré, ou fenêtré sans bordure : "
+                              "en vrai plein écran, Windows me cache l'image.")
+                elif len(rythme) == rythme.maxlen and (maintenant - rythme[0]) > 1.3 * (len(rythme) - 1) / IPS:
+                    alerte = (f"Ton PC a du mal à suivre : je vois {(len(rythme) - 1) / (maintenant - rythme[0]):.0f} images par seconde au lieu de "
+                              f"{IPS}. Ferme d'autres applis ou réduis la fenêtre du jeu.")
+                if alerte and not e.alerte:
+                    son("alerte")
+                e.alerte = alerte
+
+                if n % 3 == 1:
                     image.thumbnail((640, 640), Image.Resampling.BILINEAR, reducing_gap=1.5)
                     e.apercu = image
-                    if ecran is None or len(images) % (IPS * 20) == 1:
-                        ecran = image
-                if len(images) >= MAX_MINUTES * 60 * IPS:
-                    raison = f"Limite de {MAX_MINUTES} minutes atteinte. "
+                    if p.ecran is None or n % (IPS * 20) == 1:
+                        p.ecran = image
+                if minutes and e.duree >= minutes * 60:
+                    raison = f"J'ai joué {minutes} minutes, comme prévu. "
                     break
+                if n % ABRI == 0:
+                    p.abriter()
+                if n >= MAX_MINUTES * 60 * IPS:
+                    # Partie très longue : on range ce morceau à part et on continue sans s'arrêter.
+                    p, plein = p.suite(), p
+                    faites += 1
+                    dernier_oups, depart = -99, time.perf_counter()
+                    rangements.append(threading.Thread(target=plein.enregistrer))
+                    rangements[-1].start()
         finally:
             relacher()
-            vies = self._vies(lecteur, zone_vie, lectures) if zone_vie and images else None
-            if vies is not None:
-                self._compter_coups(vies, zone_vie, film, vues)
-            if len(images) >= IPS * 2:
+            e.alerte = ""
+            for r in rangements:
+                r.join()
+            if len(p.images) >= IPS * 2:
                 e.message = "Sauvegarde de la session…"
-                e.derniere_session = str(sessions.enregistrer(
-                    jeu, "robot" if decider else "humain", np.stack(images),
-                    np.array(touches, np.uint8), np.array(temps), np.array(segments), NOMS,
-                    np.array(certitudes, np.float32), ecran, IPS, np.array(humain), expert,
-                    np.array(rates), vies, vues,
-                    bool(zone_vie) and zone_vie.type == "nombre",
-                    list(zip(lecteur.zones, np.array(lectures, np.float32).T)), souris, en_garde))
-                e.message = raison + "Session enregistrée."
-                if not decider and not np.any(touches):
+                if zone_vie:
+                    e.coups = p.coups_avant + p.compter_coups()
+                e.derniere_session = p.enregistrer()
+                if p.erreur:
+                    e.erreur = True
+                    e.message = raison + ("Je n'ai pas réussi à enregistrer la partie : le disque est sans doute plein. Fais de la place, puis "
+                                          "relance l'appli : je la retrouverai.")
+                else:
+                    e.message = raison + ("Session enregistrée." if not faites else f"Longue partie enregistrée en {faites + 1} morceaux.")
+                if not decider and not np.any(p.touches) and not faites:
                     e.message += (" Mais aucun bouton de ta manette ne correspond à une touche : règle ça dans « Ma manette »."
                                   if pad_vu else " Mais je n'ai vu aucune touche, elle ne m'apprendra rien. Tu jouais à la "
                                                  "manette ? Vérifie dans « Ma manette » que je la vois.")
+                elif uniformes > 0.9 * e.duree * IPS:
+                    e.message += " Mais l'écran était noir ou uni presque tout le temps : passe le jeu en mode fenêtré et recommence."
             else:
-                e.message = raison + "Session trop courte, je ne la garde pas."
-
-    @staticmethod
-    def _vies(lecteur, zone_vie, lectures):
-        return np.array([l[lecteur.zones.index(zone_vie)] for l in lectures], np.float32)
-
-    def _compter_coups(self, vies, zone_vie, film, vues):
-        """Met à jour le compteur et garde l'écran d'un tiers de seconde avant chaque nouveau coup."""
-        recus = [i for i, _ in coups(vies, zone_vie.type == "nombre")]
-        self.etat.coups = len(recus)
-        for i in recus:
-            if film and i - 5 >= film[0][0] and len(vues) < MAX_VUES and not any(abs(i - k) < 6 for k, _ in vues):
-                vues.append((i, min(film, key=lambda f: abs(f[0] - (i - 5)))[1]))
+                p.jeter()
+                e.derniere_session = plein.dossier if faites else None
+                e.message = raison + ("Session trop courte, je ne la garde pas." if not faites else "Longue partie enregistrée.")
+            son("fin")
 
     @staticmethod
     def _viser(sys_, zone, vise, tout_de_suite):
