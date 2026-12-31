@@ -77,8 +77,8 @@ Son **caractère** se choisit à l'étape 3 :
 | Caractère | Ce qu'il fait |
 |---|---|
 | **Posé** | il n'agit que s'il est aussi sûr que toi |
-| **Normal** | il ose davantage. Dans 8 duels d'essai : 42 % de coups donnés en plus, 42 % de coups reçus en moins |
-| **Fonceur** | il ose encore plus, même les clics de la souris. Déconseillé s'il y a des bêtes ou des alliés à épargner |
+| **Normal** | il ose davantage. Dans un jeu de combat d'essai : 63 duels gagnés contre 26, pour un peu moins de coups reçus |
+| **Fonceur** | il ose encore plus (81 duels gagnés), même les clics de la souris. Déconseillé s'il y a des bêtes ou des alliés à épargner |
 
 ### Voir s'il progresse
 
