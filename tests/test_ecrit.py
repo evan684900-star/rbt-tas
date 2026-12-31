@@ -209,7 +209,7 @@ def test_reconnaitre_un_ecran_inconnu():
 
 
 def test_perdu_il_n_invente_pas():
-    c = SimpleNamespace(audace=1.0, noms=["D", "J", "CLIC_G"], seuils=np.full(3, 0.4), noms_infos=[], rythmes={"CLIC_G": (3, 1.0)}, elan={}, reste={},
+    c = SimpleNamespace(_ose=lambda n: 1.0, noms=["D", "J", "CLIC_G"], seuils=np.full(3, 0.4), noms_infos=[], rythmes={"CLIC_G": (3, 1.0)}, elan={}, reste={},
                         probabilites=lambda pile, v: np.array([[0.5, 0.5, 0.9]]), visee=None, _relacher=lambda x: x)
     pile = np.zeros((4, 84, 84), np.uint8)
     assert cerveau.Cerveau.decider(c, pile)[0] >= {"D", "J"}

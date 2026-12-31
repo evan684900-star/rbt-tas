@@ -252,6 +252,7 @@ class Moteur:
         memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
         if memoire:
             memoire.ajouter(questions.ecrans_connus(jeu))
+        aide = f"Tu ne m'as jamais montré ça : je ne sais pas quoi faire. {reglages.touche('reprise')} pour me montrer."
 
         def decider(image, petite, reprise, lues):
             nonlocal dit
@@ -289,7 +290,7 @@ class Moteur:
                 if reflexion.pense:
                     self.etat.pense, dit = reflexion.pense, t
                 elif perdu:
-                    self.etat.pense = f"Tu ne m'as jamais montré ça : je ne sais pas quoi faire. {reglages.touche('reprise')} pour me montrer."
+                    self.etat.pense = aide
                 elif t - dit > 2:       # le temps de lire
                     self.etat.pense = ""
             return touches, certitude, vise
@@ -381,7 +382,7 @@ class Moteur:
         recents, rythme = deque(), deque(maxlen=5 * IPS)
         tenues, segment, en_cours, unies, uniformes = set(), 0, False, 0, 0
         depart = prochain = time.perf_counter()
-        raison = ""
+        raison, sonnee = "", -99.0
 
         def son(nom):
             sons.jouer(nom, regles["sons"])
@@ -510,7 +511,8 @@ class Moteur:
                 elif len(rythme) == rythme.maxlen and (maintenant - rythme[0]) > 1.3 * (len(rythme) - 1) / IPS:
                     alerte = (f"Ton PC a du mal à suivre : je vois {(len(rythme) - 1) / (maintenant - rythme[0]):.0f} images par seconde au lieu de "
                               f"{IPS}. Ferme d'autres applis ou réduis la fenêtre du jeu.")
-                if alerte and not e.alerte:
+                if alerte and not e.alerte and maintenant - sonnee > 60:    # prévenir, pas agacer
+                    sonnee = maintenant
                     son("alerte")
                 e.alerte = alerte
 

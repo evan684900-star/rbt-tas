@@ -366,12 +366,12 @@ class Cerveau:
                     "tenues": self.tenues}, tmp)
         tmp.replace(f)
 
-    @torch.inference_mode()
     def _ose(self, touche):
         """Certitude exigée pour cette touche, selon son caractère. Tirer à la souris demande plus de soin : au stand de tir, un robot
         plus audacieux touche davantage de bêtes à épargner. Seul le « Fonceur » s'y risque."""
         return 1.0 if touche in MARCHE else max(self.audace, min(1.0, self.audace / 0.75)) if touche in CLICS else self.audace
 
+    @torch.inference_mode()
     def probabilites(self, piles, valeurs=None):
         """piles : tableau uint8 (N, 4, 84, 84). valeurs : infos lues (N, k)."""
         x = torch.from_numpy(piles).to(APPAREIL).float() / 255

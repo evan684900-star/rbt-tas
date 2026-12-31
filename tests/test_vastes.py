@@ -672,6 +672,25 @@ def test_entrainement_doux_et_a_fond_apprennent_pareil(racine, monkeypatch):
 
 
 # 33
+def test_il_joue_vraiment_avec_son_cerveau(jeu, monkeypatch):  # noqa: F811
+    """Entraîné puis lancé pour de bon, sans rien remplacer : les trois caractères doivent jouer et enregistrer leur partie."""
+    m, s = jeu
+    for k in range(2):
+        partie(graine=k)
+    cerveau.entrainer("Jeu", pas=30).sauver("Jeu")
+    for k, c in enumerate(reglages.CARACTERES, 1):
+        reglages.changer_jeu("Jeu", caractere=c)
+        s.f8 = False
+        m.jouer(1, "Jeu")
+        attendre(lambda: m.etat.duree > 2.5 or not m.occupe)
+        s.f8 = True
+        attendre(lambda: not m.occupe)
+        assert not m.etat.erreur, m.etat.message
+        assert sum(x["auteur"] == "robot" for x in sessions.lister("Jeu")) == k and not s.tenues()
+        time.sleep(0.3)
+
+
+# 34
 def test_une_vieille_version_de_tes_parties_s_ouvre_encore(racine):
     """Les fichiers écrits avant cette version n'ont ni combat, ni note, ni valeur."""
     for k in range(3):
@@ -685,3 +704,6 @@ def test_une_vieille_version_de_tes_parties_s_ouvre_encore(racine):
         assert s["combat"] is None and s["note"] == "" and s["valeur"] == "normale" and not s["allegee"]
         assert analyses.remarques(s, []) and s["images_corrigees"] == (300 if s["auteur"] == "humain" else 0)
     assert archives.place()
+    ancienne = infos.Zone(ENNEMI.nom, "info", "barre", (0, 0, 1, 1))
+    infos.sauver("Jeu", [VIE, ancienne])
+    assert [z.role for z in infos.charger("Jeu")] == ["vie", "ennemi"]       # le bilan des combats marche sans rien refaire

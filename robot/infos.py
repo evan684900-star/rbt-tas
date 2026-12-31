@@ -60,7 +60,11 @@ def _fichier(jeu):
 
 def charger(jeu):
     try:
-        return [Zone(**{**z, "zone": tuple(z["zone"])}) for z in json.loads(_fichier(jeu).read_text(encoding="utf8"))]
+        zones = [Zone(**{**z, "zone": tuple(z["zone"])}) for z in json.loads(_fichier(jeu).read_text(encoding="utf8"))]
+        for z in zones:     # réglée avant que le bilan des combats existe
+            if z.nom == "Vie de l'adversaire" and z.role == "info" and not any(a.role == "ennemi" for a in zones):
+                z.role = "ennemi"
+        return zones
     except (OSError, ValueError, TypeError, KeyError):
         pass
     j = Jauge.charger(sessions.fichier_vie(jeu))  # réglage d'une version plus ancienne de l'appli
