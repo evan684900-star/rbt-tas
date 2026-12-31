@@ -166,6 +166,13 @@ def charger_donnees(dossier):
     return d
 
 
+def _reecrire(f, a):
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
+    tmp.replace(f)
+    _lues.clear()       # l'heure d'un fichier est trop peu précise sous Windows pour voir deux changements de suite
+
+
 def marquer_rates(dossier, rates):
     """Remplace les ratés d'une session (un booléen par image), comme si le joueur avait appuyé sur F2 à ces moments."""
     f = Path(dossier) / "donnees.npz"
@@ -179,9 +186,7 @@ def marquer_rates(dossier, rates):
     f = Path(dossier) / "analyse.json"
     a = json.loads(f.read_text(encoding="utf8"))
     a.update(images_ratees=int(d["rates"].sum()), images_humaines=int(bons.sum()))
-    tmp = f.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
-    tmp.replace(f)
+    _reecrire(f, a)
 
 
 def modifier(dossier, **champs):
@@ -190,9 +195,7 @@ def modifier(dossier, **champs):
         raise ValueError("Valeur inconnue")
     f = Path(dossier) / "analyse.json"
     a = {**json.loads(f.read_text(encoding="utf8")), **champs}
-    tmp = f.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(a, ensure_ascii=False), encoding="utf8")
-    tmp.replace(f)
+    _reecrire(f, a)
 
 
 def supprimer(dossier):
@@ -200,3 +203,4 @@ def supprimer(dossier):
     if RACINE.resolve() not in d.parents or d.parent.name != "sessions":
         raise ValueError("Ce dossier n'est pas une session")
     shutil.rmtree(d)
+    _lues.clear()

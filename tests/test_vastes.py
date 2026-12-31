@@ -420,6 +420,8 @@ def test_la_liste_en_memoire_suit_le_disque(racine):
             dossiers.remove(d)
         else:
             dossiers.append(partie(graine=tour, n=40))
+        for f in racine.rglob("analyse.json"):
+            os.utime(f, ns=(10**18, 10**18))        # le pire des cas : l'heure des fichiers ne bouge jamais
         memoire = sessions.lister("Jeu")
         sessions._lues.clear()
         assert memoire == sessions.lister("Jeu")
