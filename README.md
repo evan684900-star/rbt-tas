@@ -243,9 +243,10 @@ partie à côté de lui :
    but vague. Tu peux écrire les étapes, ou laisser l'IA le faire.
 3. Lance-le. Sous l'image, tu vois l'étape en cours et combien de questions il a posées.
 
-L'IA regarde le jeu toutes les 12 secondes environ, dès qu'il est coincé, et plus souvent quand il s'approche d'un objet précis. Elle lit l'écran et les dialogues, garde des notes d'une
-partie à l'autre, et choisit quelques gestes dans une liste fermée : les touches que tu lui as montrées, rien d'autre. L'IA réfléchit, le
-robot joue : elle montre où aller, il y court tout seul, esquive et se bat sans attendre sa réponse, qui met 1 à 5 secondes à arriver.
+L'IA regarde le jeu toutes les 12 secondes environ, dès qu'il est coincé, et plus souvent quand il s'approche d'un objet précis. Elle lit
+l'écran et les dialogues, garde des notes d'une partie à l'autre, et choisit quelques gestes dans une liste fermée : les touches que tu lui
+as montrées, rien d'autre. L'IA réfléchit, le robot joue : elle montre où aller, il y court tout seul, esquive et se bat sans attendre sa
+réponse, qui met 1 à 5 secondes à arriver.
 
 Ce qu'il faut savoir :
 

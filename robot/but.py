@@ -28,6 +28,7 @@ LOIN = 0.4              # largeurs d'écran qu'il peut marcher à l'estime avant
 VITESSE = 0.2           # largeurs d'écran par seconde, avant de l'avoir mesurée
 DE_PRES = 6             # questions rapprochées à la suite sans que rien ne change : au-delà, il rejoue librement jusqu'au regard suivant
 SURE = 2                # fois où l'IA doit voir le but atteint avant de le croire
+ECART = 8.0             # secondes, au moins, entre la première et la dernière : une cinématique ne dure pas aussi longtemps
 PLANS = 3               # plans par partie, avec le modèle malin : son quota est petit
 RYTHMES = {"eco": 0.0, "normal": 12.0, "souvent": 6.0}      # secondes entre deux regards, 0 : seulement quand il est coincé
 
@@ -158,6 +159,10 @@ def _place(p):
     return p if all(0 <= c <= 1 for c in p) else None
 
 
+def _nom(p):
+    return " ".join(str(p.get("nom") or "").lower().split())[:40] if isinstance(p, dict) else ""
+
+
 def _schema(gestes):
     p = {"vu": {"type": "string", "description": "où est le personnage, ce qui l'entoure, ce qui est écrit d'important"},
          "resultat": {"type": "string", "enum": ["ca_avance", "rien_change", "premier_regard"],
@@ -166,7 +171,9 @@ def _schema(gestes):
          "but_atteint": {"type": "boolean", "description": "vrai seulement si l'image prouve que tout le but est atteint"},
          "notes": {"type": "string", "description": "tes notes, réécrites en entier : indices des dialogues, chemins sans issue, objets. 60 mots au plus"},
          "conseil": {"type": "string", "description": "ce qu'il fait maintenant et pourquoi, en une phrase courte, tutoie le joueur"},
-         "perso": _POINT, "cible": {**_POINT, "description": "ce que l'étape demande d'atteindre, seulement si tu le vois à l'écran"},
+         "perso": _POINT, "cible": {**_POINT, "description": "ce que l'étape demande d'atteindre, seulement si tu le vois à l'écran",
+                   "properties": {"nom": {"type": "string", "description": "en deux ou trois mots, toujours les mêmes pour la même chose"}, **_POINT["properties"]},
+                   "required": ["nom", "x", "y"]},
          "cap": {"type": "string", "enum": ["droite", "gauche", "aucun", "sur_place"],
                  "description": "après les gestes, jusqu'à ton prochain regard. droite ou gauche : il continue de ce côté, pour explorer. aucun : il joue "
                                 "seul, pour se battre. sur_place : il t'attend sans bouger et tu regardes tout de suite après, pour viser un endroit précis"},
@@ -206,7 +213,8 @@ class Pilote:
         self._cotes = tuple(self.gestes[f"aller_{s}"].touches[0] for s in ("gauche", "droite"))
         self.tenues = set()         # touches vraiment pressées à l'image précédente
         self.pas, self._vu = 0.0, 0.0       # secondes marchées vers la droite moins vers la gauche : son podomètre
-        self.cible = None           # (écart sur l'image montrée, podomètre à ce moment)
+        self.cible = None           # (écart sur l'image montrée, podomètre à ce moment, nom)
+        self.suit = False           # il est en route vers elle
         self.vers = None            # le geste de la file qui mène à la cible
         self.mesures = deque(maxlen=5)      # vitesses mesurées
         self._pas_photo, self._agi = 0.0, -1e9      # podomètre à la dernière image, moment du dernier appui fait pour l'IA
@@ -219,6 +227,7 @@ class Pilote:
         self.avant = None           # image montrée la dernière fois
         self.historique = deque(maxlen=6)
         self.preuves, self.ratages, self.plans = 0, 0, 0
+        self._preuve_t = 0.0        # première fois où elle a vu le but atteint
         self.arrete = False         # clé refusée, quota fini, maximum atteint : il continue sans IA
         self.bilan = {"avance": 0, "etapes": 0}
         self._fil, self._reponse = None, None
@@ -264,7 +273,7 @@ class Pilote:
         if self.arrete or self.fini or self.occupe or t < self.pas_avant:
             return
         souci = self.souci_robot
-        suivi = self.cible and self.rythme and self.de_pres < DE_PRES and self._utile()
+        suivi = self.suit and self.cible and self.rythme and self.de_pres < DE_PRES and self._utile()
         du = souci or self.vite or suivi or not self.but.etapes or (self.rythme and t - self.dernier >= self.rythme * (1 + bool(self.file)))
         if not du or t - self.dernier < (VITE if self.vite else PRESSE):
             return
@@ -320,25 +329,29 @@ class Pilote:
             self.ratages = self.ratages + 1 if res == "rien_change" else 0
             self.bilan["avance"] += res == "ca_avance"
         b.memo = " ".join(str(r.get("notes") or "").split())[:500] or b.memo
-        if r.get("but_atteint") is True:
-            self.preuves += 1
-            if self.preuves >= SURE:
+        atteint, derniere = r.get("but_atteint") is True, b.faites >= len(b.etapes) - 1
+        if not atteint:
+            self.preuves = 0
+        else:
+            self._preuve_t = self._preuve_t if self.preuves else t
+            # S'il reste des étapes, une porte ou un titre l'a sûrement trompée : il en faut bien plus.
+            self.preuves += 1 if derniere else 1 / 3
+            if self.preuves >= SURE and t - self._preuve_t >= ECART:
                 b.atteint, b.faites, self.fini = True, len(b.etapes), True
                 self.pense, self.file, self.cap, self.attend, self.cible = "But atteint !", [], None, 0.0, None
                 return self._sauver()
-            self.souci_robot = "vérifie encore que le but est vraiment atteint"
-        else:
-            self.preuves = 0
-            if r.get("etape_finie") is True and b.faites < len(b.etapes) - 1:
-                b.faites += 1
-                self.bilan["etapes"] += 1
+            if derniere:
+                self.souci_robot = "vérifie encore que le but est vraiment atteint"
+        if r.get("etape_finie") is True and not derniere:
+            b.faites += 1
+            self.bilan["etapes"] += 1
         conseil = " ".join(str(r.get("conseil") or "").split())[:160]
         self.avant = photo
         if self._agi > self.dernier:        # il a agi après cette image : ce conseil date d'avant, il le referait pour rien
             self.vite = bool(self.rythme)
             return self._sauver()
         self._preparer(r.get("gestes"), t)
-        vise = self._viser(_place(r.get("perso")), _place(r.get("cible")), self._pas_photo, t)
+        vise = self.suit = self._viser(_place(r.get("perso")), _place(r.get("cible")), self._pas_photo, t, _nom(r.get("cible")))
         g, d = self._cotes
         self.cap = {"droite": (d, g), "gauche": (g, d)}.get(r.get("cap"))
         self.attend = t + PATIENCE if r.get("cap") == "sur_place" and not vise and self.rythme and self.de_pres < DE_PRES else 0.0
@@ -351,25 +364,27 @@ class Pilote:
         self.pense = conseil
         self._sauver()
 
-    def _viser(self, perso, cible, pas, t):
+    def _viser(self, perso, cible, pas, t, nom=""):
         """L'IA montre la cible : le robot y va tout seul, sans attendre d'autre réponse. Renvoie vrai si une cible est suivie.
         pas : où il en était de sa marche sur l'image montrée ; ce qu'il a marché depuis est déduit."""
         avant, self.cible, self.vers = self.cible, None, None
         if perso is None or cible is None:
             return False
         ecart = cible[0] - perso[0]
-        if avant and abs(pas - avant[1]) >= 0.3:        # de combien s'est-il vraiment rapproché en marchant ?
+        if avant and avant[2] == nom and abs(pas - avant[1]) >= 0.3:        # de combien s'est-il vraiment rapproché en marchant ?
             v = (avant[0] - ecart) / (pas - avant[1])
             if 0.02 < v < 1.5:
                 self.mesures.append(v)
                 self.but.vitesse = round(sorted(self.mesures)[len(self.mesures) // 2], 3)
-        self.cible = (ecart, pas)
+        self.cible = (ecart, pas, nom)
         noms = [nom for nom, _ in self.faits]
         cote = "droite" if ecart > 0 else "gauche"
         k = next((k for k, n in enumerate(noms) if n in (f"aller_{cote}", f"sauter_{cote}")), None)
         if k is None:
-            if any(n.startswith(("aller_", "sauter_")) or n in ("jouer_seul", "attendre") for n in noms) or abs(self.reste()) <= self.pres():
-                return True         # un détour voulu, un combat, ou il y est déjà
+            if any(n.startswith(("aller_", "sauter_")) or n in ("jouer_seul", "attendre") for n in noms):
+                return False        # un détour voulu ou un combat : rien à surveiller de près
+            if abs(self.reste()) <= self.pres():
+                return True         # il y est déjà
             self.file.insert(0, [self.gestes[f"aller_{cote}"], LONG, None])     # « tu es devant, presse E » alors qu'il reste quelques pas
             self.faits.insert(0, (f"aller_{cote}", abs(ecart) / self.vitesse()))
             k = 0
@@ -457,7 +472,7 @@ class Pilote:
             return (r, None) if r is not None else self._appliquer(touches, t, coup)
         geste, duree, point = self.file[0]
         passe = t - self._debut
-        if passe >= duree + PAUSE:
+        if passe >= duree + (PAUSE if len(self.file) > 1 else 0.06):       # au dernier geste, il repart aussitôt
             self.file.pop(0)
             self._debut = t
             if geste.court or geste.tenir:

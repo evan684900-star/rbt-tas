@@ -399,7 +399,7 @@ class Monde:
         self.vues += 1
         x = self.x + self.h.uniform(-self.erreur, self.erreur)
         return reponse(("aller_droite" if x < self.cible else "aller_gauche", 7), ("touche_E", 0.1), cap="aucun",
-                       perso={"x": min(1000, max(0, x * 1000)), "y": 500}, cible={"x": self.cible * 1000, "y": 500})
+                       perso={"x": min(1000, max(0, x * 1000)), "y": 500}, cible={"nom": "la porte", "x": self.cible * 1000, "y": 500})
 
     def jouer(self, secondes, habitude=()):
         """Renvoie le moment du premier appui sur E assez près de la cible."""
@@ -456,6 +456,18 @@ def test_la_vitesse_apprise_sert_aux_parties_suivantes(monkeypatch):
     Monde(monkeypatch, 0.15, b=b).jouer(30)
     assert abs(but.charger("Jeu").vitesse - 0.15) < 0.03
     assert but.changer("Jeu", "un autre but").vitesse == b.vitesse
+
+
+def test_changer_de_cible_ne_fausse_pas_sa_vitesse(monkeypatch):
+    montrer(DROITE=9, GAUCHE=9, E=5)
+    p = pilote(b=but.But("but", ["étape"], vitesse=0.2))
+    for k, (nom, x) in enumerate([("porte", 0.9), ("clé", 0.55), ("Porte ", 0.3), ("coffre", 0.5)]):
+        p.faits, p.file = [], []
+        p._viser((0.1, 0.5), (x, 0.5), 2.0 * k, 100 + k, but._nom({"nom": nom}))
+    assert p.but.vitesse == 0.2
+    p._viser((0.1, 0.5), (0.9, 0.5), 10, 110, "porte")
+    p._viser((0.3, 0.5), (0.9, 0.5), 11.5, 112, "porte")
+    assert abs(p.but.vitesse - 0.2 / 1.5) < 0.01
 
 
 def test_l_ia_pointe_de_travers_il_trouve_quand_meme(monkeypatch):
@@ -564,7 +576,7 @@ def test_les_etapes_avancent_et_se_gardent(monkeypatch):
 def test_le_but_doit_etre_vu_deux_fois(monkeypatch):
     montrer(DROITE=9)
     f = FausseIA(monkeypatch, reponse(but_atteint=True), reponse(), reponse(but_atteint=True), reponse(but_atteint=True))
-    p = pilote()
+    p = pilote(("la seule étape",))
     for k in range(3):
         tour(p, 100 + 30 * k)
     assert not p.fini
@@ -572,6 +584,41 @@ def test_le_but_doit_etre_vu_deux_fois(monkeypatch):
     assert p.fini and but.charger("Jeu").atteint and "vérifie" in p.bilan_ecrit()
     tour(p, 400)
     assert len(f.recues) == 4       # plus de question une fois le but atteint
+
+
+def test_une_porte_lumineuse_n_est_pas_la_victoire(monkeypatch):
+    """Vu en vrai : au bout de 15 secondes, sur la première étape, l'IA croyait la zone finie."""
+    montrer(DROITE=9)
+    FausseIA(monkeypatch, *[reponse(("aller_droite", 1), but_atteint=True)] * 4)
+    p = pilote()
+    for k in range(4):
+        tour(p, 100 + 30 * k)
+    assert not p.fini and p.bilan_ecrit().startswith(" L'IA a regardé 4 fois : étape 1 sur 3")
+    FausseIA(monkeypatch, *[reponse(but_atteint=True)] * 20)        # mais si elle insiste, longtemps, elle a sûrement raison
+    for k in range(6):
+        tour(p, 300 + 30 * k)
+    assert p.fini
+
+
+def test_une_cinematique_ne_suffit_pas(monkeypatch):
+    montrer(DROITE=9)
+    FausseIA(monkeypatch, reponse(but_atteint=True), reponse(but_atteint=True), reponse())
+    p = pilote(("la seule étape",))
+    for t in (100, 104.5, 109):
+        tour(p, t)
+    assert not p.fini
+
+
+def test_un_combat_ne_vide_pas_le_quota(monkeypatch):
+    montrer(DROITE=9, GAUCHE=9, J=9)
+    f = FausseIA(monkeypatch, *[reponse(("jouer_seul", 3), perso={"x": 300, "y": 500}, cible={"nom": "coffre", "x": 700, "y": 500})] * 90)
+    p = pilote()
+    for k in range(15 * 60):
+        t = 100 + k / 15
+        p.regarder(IMAGE, t)
+        p._fil and p._fil.join(5)
+        assert p.appliquer({"J"}, t)[0] == {"J"}
+    assert len(f.recues) <= 60 / 12 + 2
 
 
 def test_sans_etapes_il_fait_un_plan(monkeypatch):

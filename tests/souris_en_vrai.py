@@ -119,7 +119,8 @@ jeu = Stand()  # ici, l'arme doit d'abord être sortie avec la touche 2
 try:
     exemples = []
     # Comme le ferait le joueur : un raton à abattre, et une poule à ne jamais toucher.
-    for nom, couleur, (g, t, d, b) in (("Raton", (0x8B, 0x8B, 0x93), (26, 17, 28, 15)), ("Poule", (0xF4, 0xEF, 0xE2), (22, 20, 24, 18))):
+    gris, blanc = (0x8B, 0x8B, 0x93), (0xF4, 0xEF, 0xE2)
+    for nom, couleur, autre, (g, t, d, b) in (("Raton", gris, blanc, (26, 17, 28, 15)), ("Poule", blanc, gris, (22, 20, 24, 18))):
         fin, exemple = time.time() + 60, None
         while exemple is None:
             assert time.time() < fin, f"pas de {nom.lower()} à montrer"
@@ -127,6 +128,10 @@ try:
             p = ratons(vue, couleur)
             if p and 100 < p[0] < 540:
                 z = (p[0] - g, p[1] - t, p[0] + d, p[1] + b)
+                # Une poule posée sur le raton : le garde ne tirerait plus jamais. Le joueur attend qu'ils se séparent.
+                if (np.abs(np.asarray(vue.convert("RGB").crop(z), int) - autre).max(2) <= 3).any():
+                    time.sleep(0.05)
+                    continue
                 try:
                     exemple = garde.nouvel_exemple(vue, (z[0] / vue.width, z[1] / vue.height, z[2] / vue.width, z[3] / vue.height),
                                                    nom, ami=nom == "Poule")
