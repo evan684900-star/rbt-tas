@@ -13,11 +13,11 @@ import mss
 import numpy as np
 from PIL import Image
 
-from . import carte, consignes, diagnostic, ecrit, experts, garde, infos, manette, questions, raisons, reglages, sessions, sons, souvenirs
+from . import but, carte, consignes, diagnostic, ecrit, experts, garde, ia, infos, manette, questions, raisons, reglages, sessions, sons, souvenirs
 from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, cadences, en_pause, entrainer
 from .secours import Secours
 from .systeme import creer_systeme
-from .touches import CLICS, NOMS
+from .touches import CLICS, NOMS, etiquette
 from .vie import coups
 
 TAILLE = 84
@@ -49,6 +49,8 @@ class Etat:
     reste: float = None         # secondes d'entraînement encore à faire, une fois estimées
     apercu: Image.Image | None = None
     derniere_session: str | None = None
+    but: object = None          # le but suivi avec l'IA, ou None
+    ia: str = ""                # où en est l'IA : « 3/60 », ou ce qui l'empêche d'aider
     questions: int = 0          # ce que le robot veut demander après sa partie
     fini: int = 0               # augmente à chaque fin de tâche
 
@@ -147,6 +149,7 @@ class Prise:
 
 class Moteur:
     def __init__(self):
+        self._guide_ia = None       # celui qui suit le but avec l'IA, pendant une partie
         self.etat = Etat()
         self._stop = threading.Event()
         self._fil = None
@@ -253,6 +256,8 @@ class Moteur:
         memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
         if memoire:
             memoire.ajouter(questions.ecrans_connus(jeu))
+        pilote = self._guide_ia = self._pilote(jeu)
+        vise_ia, self._perdu_vu = None, 0.0
         aide = f"Tu ne m'as jamais montré ça : je ne sais pas quoi faire. {reglages.touche('reprise')} pour me montrer."
 
         def decider(image, petite, reprise, lues):
@@ -267,6 +272,8 @@ class Moteur:
             if reprise or self.etat.main_humaine:
                 reflexion.reprendre()
                 guide.reprendre()
+                if pilote:
+                    pilote.reprendre()
                 if memoire:
                     memoire.reprendre()
             elif memoire:
@@ -287,8 +294,13 @@ class Moteur:
                     carnet.noter("bloque", image, petite)
                 if reflexion.bilan["boucles"] > vus["boucles"]:
                     carnet.noter("boucle", image, petite, touche=reflexion.bloquees[-1][1])
+                if pilote:
+                    touches, vise_ia = self._suivre(pilote, touches, image, t, reflexion, vus, perdu)
+                    vise = vise_ia or vise
                 vus.update(reflexion.bilan)
-                if reflexion.pense:
+                if pilote and pilote.file and t - pilote.dernier < 12:
+                    self.etat.pense, dit = pilote.pense, t
+                elif reflexion.pense:
                     self.etat.pense, dit = reflexion.pense, t
                 elif perdu:
                     self.etat.pense = aide
@@ -296,14 +308,41 @@ class Moteur:
                     self.etat.pense = ""
             return touches, certitude, vise
 
-        self._obeir(fenetre, jeu, decider)
-        self.etat.message += reflexion.bilan_ecrit() + guide.bilan_ecrit()
+        try:
+            self._obeir(fenetre, jeu, decider)
+        finally:
+            self._guide_ia = None
+        self.etat.message += reflexion.bilan_ecrit() + guide.bilan_ecrit() + (pilote.bilan_ecrit() if pilote else "")
         if self.etat.perdu >= 3:
             self.etat.message += f" J'étais perdu pendant {self.etat.perdu:.0f} s."
         if self.etat.derniere_session:
             self.etat.questions = n = questions.preparer(jeu, carnet, self.etat.derniere_session)
             if n:
                 self.etat.message += f" J'ai {n} question{'s' if n > 1 else ''} pour toi !"
+
+    def _pilote(self, jeu):
+        """Celui qui suit le but du joueur avec l'IA, ou None s'il n'y a ni but ni clé."""
+        b, r = but.charger(jeu), reglages.charger()
+        self.etat.but, self.etat.ia = None, ""
+        if not (b.actif and b.but and not b.atteint and ia.cle()):
+            return None
+        self.etat.but = b
+        return but.Pilote(jeu, b, r["ia_rythme"], r["ia_maxi"])
+
+    def _suivre(self, pilote, touches, image, t, reflexion, vus, perdu):
+        b = reflexion.bilan
+        if b["figes"] > vus["figes"]:
+            pilote.coince("il est coincé, l'écran ne change plus")
+        elif b["boucles"] > vus["boucles"]:
+            pilote.coince(f"il insiste sur {etiquette(reflexion.bloquees[-1][1])} et rien ne change")
+        elif perdu and self.etat.perdu > self._perdu_vu + 4:
+            self._perdu_vu = self.etat.perdu
+            pilote.coince("le joueur ne lui a jamais montré cet écran")
+        pilote.regarder(image, t)
+        self.etat.ia = pilote.souci or f"{pilote.questions} sur {pilote.maxi}"
+        if reflexion.occupe(t):
+            return touches, None
+        return pilote.appliquer(touches, t, reflexion.coup)
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
@@ -331,6 +370,8 @@ class Moteur:
                     self.etat.pense = ""
                 if c.arret:
                     self._stop.set()
+            if self._guide_ia:
+                self._guide_ia.tenues = set(touches)        # ses consignes ont pu changer ce que l'IA voulait
             return touches, certitude, vise
 
         try:

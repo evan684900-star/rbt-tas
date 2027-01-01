@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import archives, carte, analyses, consignes, diagnostic, ecrit, experts, garde, infos, manette, maj, missions, objets, partage, progression, questions, recettes, raisons, reglages, secours, sessions, souvenirs, stockage
+from . import archives, but, carte, analyses, consignes, diagnostic, ecrit, experts, garde, ia, infos, manette, maj, missions, objets, partage, progression, questions, recettes, raisons, reglages, secours, sessions, souvenirs, stockage
 from .analyses import format_duree, nombre
 from .cerveau import Cerveau, en_pause
 from .graphiques import NOM, BarresTouches, CarteActivite, Chronologie, Evolution, Frise
@@ -747,6 +747,68 @@ class DialogueConsignes(QDialog):
         super().accept()
 
 
+class DialogueBut(QDialog):
+    """Le but du jeu, écrit par le joueur, et où en est le robot."""
+
+    def __init__(self, parent, jeu):
+        super().__init__(parent)
+        self.setWindowTitle("Son but")
+        self.resize(600, 560)
+        self.jeu, self.b = jeu, but.charger(jeu)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        v.addWidget(texte("Son but", "soustitre"))
+        v.addWidget(texte("Dis-moi ce que je dois réussir. Pendant que je joue, l'IA regarde le jeu de temps en temps, lit les dialogues et me dit "
+                          "par où continuer. Mes réflexes restent ceux que tu m'as appris.", "doux", True))
+        if not ia.cle():
+            v.addWidget(texte("⚠ Il me faut d'abord ta clé Gemini : mets-la dans Réglages, « Une IA pour l'aider ».", "etat", True))
+        self.but = QPlainTextEdit(self.b.but)
+        self.but.setPlaceholderText("Exemple : finis la première zone. Ou : trouve la clé de la crypte, puis bats le boss.")
+        self.but.setFixedHeight(76)
+        v.addWidget(self.but)
+        v.addWidget(texte("Ses étapes, une par ligne. Laisse vide : l'IA les écrira au début de la partie.", "doux", True))
+        self.etapes = QPlainTextEdit("\n".join(self.b.etapes))
+        v.addWidget(self.etapes, 1)
+        self.avance = texte(self._avance(), "", True)
+        self.avance.setTextFormat(Qt.TextFormat.PlainText)
+        self.avance.setVisible(bool(self.avance.text()))
+        v.addWidget(self.avance)
+        self.actif = QCheckBox("Suivre ce but quand je joue")
+        self.actif.setChecked(self.b.actif)
+        v.addWidget(self.actif)
+        ligne = QHBoxLayout()
+        self.b_zero = bouton("Reprendre du début", self.recommencer)
+        self.b_zero.setEnabled(bool(self.b.faites or self.b.memo or self.b.atteint))
+        ligne.addWidget(self.b_zero)
+        ligne.addStretch()
+        ligne.addWidget(bouton("Annuler", self.reject))
+        ligne.addWidget(bouton("Enregistrer", self.accept, "principal"))
+        v.addLayout(ligne)
+
+    def _avance(self):
+        b, dits = self.b, []
+        if b.atteint:
+            dits.append("L'IA pense que ce but est atteint. Si c'est faux, « Reprendre du début ».")
+        elif b.etapes:
+            dits.append(f"J'en suis à l'étape {b.faites + 1} sur {len(b.etapes)}.")
+        if b.memo:
+            dits.append(f"Ce que l'IA a retenu : {b.memo}")
+        return "\n".join(dits)
+
+    def recommencer(self):
+        self.b.faites, self.b.memo, self.b.atteint = 0, "", False
+        but.sauver(self.jeu, self.b)
+        self.avance.setText("C'est oublié, je repars de la première étape.")
+        self.b_zero.setEnabled(False)
+
+    def accept(self):
+        b = but.changer(self.jeu, self.but.toPlainText(), self.etapes.toPlainText().splitlines())
+        b.actif = self.actif.isChecked()
+        but.sauver(self.jeu, b)
+        super().accept()
+
+
 class DialogueRaisons(QDialog):
     """Ce que le robot a compris des raisons du joueur, qui peut dire quand c'est faux."""
 
@@ -1168,10 +1230,11 @@ class Ecran(QLabel):
                                                Qt.TransformationMode.SmoothTransformation))
 
 
-NOUVEAUTES = ("Il ne reste plus collé à un mur : une longue pause dans tes parties l'empêchait de se dégager.\n"
-              "Il ne fuit plus sans taper : il attaque et saute presque aussi souvent que toi.\n"
-              "Manette : un pouce qui dévie un peu vers le haut ou le bas ne compte plus.")
+NOUVEAUTES = ("Une IA en ligne peut réfléchir à sa place : elle lit l'écran, découpe ton but en étapes et le débloque.\n"
+              "Pour l'activer : Réglages, « Une IA pour l'aider », colle ta clé Gemini. Puis ici, « Son but ».\n"
+              "Sans clé, rien ne change et rien ne part sur Internet.")
 CARACTERES = {"pose": "Posé", "normal": "Normal", "fonceur": "Fonceur"}
+IA_RYTHMES = {"eco": "Seulement s'il est coincé", "normal": "De temps en temps", "souvent": "Souvent"}
 
 
 class PageJouer(QWidget):
@@ -1230,7 +1293,11 @@ class PageJouer(QWidget):
         self.b_mission = bouton("Va chercher (TC2)", self.va_chercher)
         self.b_recette = bouton("Préparer une recette (TC2)", self.preparer_recette)
         ligne = QHBoxLayout()
-        ligne.addStretch()
+        self.b_but = bouton("Son but", self.donner_but)
+        ligne.addWidget(self.b_but)
+        self.dit_but = texte("", "doux", True)
+        self.dit_but.setTextFormat(Qt.TextFormat.PlainText)
+        ligne.addWidget(self.dit_but, 1)
         for b in (self.b_stock, self.b_mission, self.b_recette):
             ligne.addWidget(b)
         choix.corps.addLayout(ligne)
@@ -1243,6 +1310,10 @@ class PageJouer(QWidget):
         vue.corps.addWidget(self.ecran, 1)
         self.etat = texte("Choisis la fenêtre du jeu pour commencer.", "etat", True)
         vue.corps.addWidget(self.etat)
+        self.suivi = texte("", "doux", True)
+        self.suivi.setTextFormat(Qt.TextFormat.PlainText)
+        self.suivi.hide()
+        vue.corps.addWidget(self.suivi)
         self.barre = QProgressBar()
         self.barre.setRange(0, 1000)
         self.barre.setTextVisible(False)
@@ -1406,6 +1477,14 @@ class PageJouer(QWidget):
         else:
             t = "Montre-moi ta vie, tes munitions, ton score… Je les surveillerai et j'en tiendrai compte."
         self.info_zones.setText(t)
+        b = but.charger(jeu) if jeu else but.But()
+        if not b.but:
+            t = "Donne-lui un but, et une IA lui dira par où aller."
+        elif b.atteint:
+            t = f"Atteint, d'après l'IA : {b.but}"
+        else:
+            t = b.but if b.actif and ia.cle() else f"{b.but} ({'en pause' if not b.actif else 'il me manque ta clé, dans Réglages'})"
+        self.dit_but.setText(t if len(t) < 120 else t[:117] + "…")
         self.b_zones.setText("Modifier" if zones else "Montrer des infos à l'écran")
         choix = [("Robot qui apprend", "robot")] * self.a_un_cerveau
         choix += [("Bot expert", "expert")] * bool(jeu and experts.trouver(jeu))
@@ -1426,6 +1505,7 @@ class PageJouer(QWidget):
         self.b_garde.setEnabled(libre and fen and jeu)
         self.b_consignes.setEnabled(libre and jeu)
         self.b_raisons.setEnabled(libre and jeu)
+        self.b_but.setEnabled(libre and jeu)
         self.b_questions.setEnabled(libre and jeu)
         self.b_manette.setEnabled(libre and jeu)
         self.b_stock.setEnabled(libre and fen and jeu)
@@ -1454,6 +1534,10 @@ class PageJouer(QWidget):
                                 "Celui d'aujourd'hui reste de côté, tu pourras le reprendre.") == QMessageBox.StandardButton.Yes:
             Cerveau.echanger(jeu)
             self.rafraichir()
+
+    def donner_but(self):
+        DialogueBut(self.window(), self.nom_jeu()).exec()
+        self.rafraichir()
 
     def voir_raisons(self):
         DialogueRaisons(self.window(), self.nom_jeu()).exec()
@@ -1593,6 +1677,11 @@ class PageJouer(QWidget):
             message += f" Ratés oubliés : {e.oups:.0f} s."
         self.etat.setText(message)
         changer(self.etat, "erreur", e.erreur or bool(e.alerte))
+        b = e.but if e.mode == "jeu" and not e.message else None
+        self.suivi.setVisible(b is not None)
+        if b is not None:
+            etape = f"Étape {min(b.faites + 1, len(b.etapes))} sur {len(b.etapes)} : {b.etape}" if b.etapes else f"But : {b.but}"
+            self.suivi.setText("But atteint, d'après l'IA !" if b.atteint else f"{etape}   ·   IA : {e.ia}")
         for c, m in ((self.c_voir, "observation"), (self.c_apprendre, "apprentissage"), (self.c_jouer, "jeu")):
             changer(c, "courante", e.mode == m)
         self.barre.setVisible(e.mode == "apprentissage")
@@ -2255,6 +2344,32 @@ class PageReglages(QWidget):
         c.corps.addWidget(self.doux)
         v.addWidget(c)
 
+        c = Carte("Une IA pour l'aider", "Pour qu'il suive un but, pas seulement tes gestes. Il te faut une clé Gemini, gratuite sur "
+                                         "aistudio.google.com, et avoir 18 ans. Des images de la fenêtre du jeu partent chez Google, rien d'autre de ton écran")
+        ligne = QHBoxLayout()
+        self.cle = QLineEdit()
+        self.cle.setObjectName("cherche")
+        self.cle.setEchoMode(QLineEdit.EchoMode.Password)
+        self.cle.returnPressed.connect(self.garder_cle)
+        ligne.addWidget(self.cle, 1)
+        self.b_cle = bouton("Essayer et garder", self.garder_cle, "principal")
+        self.b_sans_cle = bouton("Oublier ma clé", self.oublier_cle)
+        ligne.addWidget(self.b_cle)
+        ligne.addWidget(self.b_sans_cle)
+        c.corps.addLayout(ligne)
+        g = QGridLayout()
+        g.setHorizontalSpacing(14)
+        g.addWidget(texte("Quand elle regarde le jeu", "doux"), 0, 0)
+        g.addWidget(texte("Questions au plus par partie", "doux"), 0, 1)
+        g.addWidget(choix_parmi([(t, k) for k, t in IA_RYTHMES.items()], d["ia_rythme"], lambda x: reglages.changer(ia_rythme=x)), 1, 0)
+        g.addWidget(choix_parmi([(str(n), n) for n in reglages.IA_MAXIS], d["ia_maxi"], lambda x: reglages.changer(ia_maxi=x)), 1, 1)
+        c.corps.addLayout(g)
+        self.dit_ia = texte("", "retour", True)
+        c.corps.addWidget(self.dit_ia)
+        self.essai_ia = None
+        self._ecrire_ia()
+        v.addWidget(c)
+
         c = Carte("Mes jeux", "Faire de la place enlève les images des vieilles parties du robot. Leurs analyses restent, et tes parties ne sont "
                               "jamais touchées")
         self.table = VueProgression._table(["Jeu", "Place prise", "Récupérable"])
@@ -2305,6 +2420,52 @@ class PageReglages(QWidget):
         etiquette_.setVisible(bool(t))
         changer(etiquette_, "erreur", erreur)
 
+    def _ecrire_ia(self):
+        n = ia.utilisees()
+        a = bool(ia.cle())
+        self.cle.setPlaceholderText("Ta clé est gardée. Colles-en une autre pour la changer." if a else "Colle ta clé ici")
+        self.b_sans_cle.setEnabled(a)
+        self._dire(self.dit_ia, f"Ta clé est prête. Questions posées aujourd'hui : {sum(n.values())}." if a else "")
+
+    def garder_cle(self):
+        """Essaie la clé auprès de Google, sans bloquer la fenêtre, et ne la garde que si elle marche."""
+        cle = "".join(self.cle.text().split())
+        if not cle or self.essai_ia:
+            return
+        self.b_cle.setEnabled(False)
+        self._dire(self.dit_ia, "J'essaie ta clé…")
+        self.essai_ia = {}
+
+        def essayer():
+            try:
+                ia.demander("Réponds juste : ok", cle_=cle)
+                self.essai_ia["dit"] = ""
+            except ia.Panne as x:
+                self.essai_ia["dit"], self.essai_ia["genre"] = str(x), x.genre
+
+        threading.Thread(target=essayer, daemon=True).start()
+        self.attente_ia = QTimer(self, interval=100, timeout=lambda: self._cle_essayee(cle))
+        self.attente_ia.start()
+
+    def _cle_essayee(self, cle):
+        if "dit" not in self.essai_ia:
+            return
+        self.attente_ia.stop()
+        r, self.essai_ia = self.essai_ia, None
+        self.b_cle.setEnabled(True)
+        if r["dit"] and r["genre"] not in ("minute", "jour"):      # quota atteint : la clé, elle, est bonne
+            return self._dire(self.dit_ia, f"{r['dit']} Je ne l'ai pas gardée.", True)
+        try:
+            ia.changer_cle(cle)
+        except (OSError, ValueError) as x:
+            return self._dire(self.dit_ia, str(x), True)
+        self.cle.clear()
+        self._ecrire_ia()
+
+    def oublier_cle(self):
+        ia.changer_cle("")
+        self._ecrire_ia()
+
     def _changer_touches(self):
         try:
             reglages.changer(**{a: c.currentData() for a, c in self.touches.items()})
@@ -2315,6 +2476,8 @@ class PageReglages(QWidget):
         self._dire(self.dit_touches, "C'est noté, elles marcheront dès la prochaine partie.")
 
     def ouvrir(self):
+        if not self.essai_ia:
+            self._ecrire_ia()
         garde_ = self._jeu()
         self.jeux = archives.place()
         VueProgression._remplir(self.table, [[j, octets(p), octets(l) if l else "–"] for j, p, l in self.jeux])
@@ -2462,7 +2625,9 @@ class Fenetre(QMainWindow):
         self.pages.setCurrentIndex(i)
         for k, n in enumerate(self.nav):
             n.setChecked(k == i)
-        if i == 1:
+        if i == 0:
+            self.jouer.rafraichir()     # une clé a pu être ajoutée dans les réglages
+        elif i == 1:
             self.analyses.ouvrir(self.jouer.nom_jeu())
         elif i == 2:
             self.reglages.ouvrir()

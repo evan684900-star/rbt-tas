@@ -11,9 +11,10 @@ DUREES = (0, 5, 10, 20, 30, 60, 120)        # minutes, 0 : jusqu'à ce qu'on l'a
 CARACTERES = {"pose": 1.0, "normal": 0.75, "fonceur": 0.55}
 
 DEFAUTS = {"stop": "F8", "reprise": "F9", "oups": "F2", "sons": True, "duree": 0, "auto": False, "doux": False,
-           "jeu": "", "fenetre": "", "vue": 0}
+           "jeu": "", "fenetre": "", "vue": 0, "ia_rythme": "normal", "ia_maxi": 120}
+IA_RYTHMES, IA_MAXIS = ("eco", "normal", "souvent"), (30, 60, 120, 250)     # quand l'IA regarde le jeu, et combien de fois par partie
 DEFAUTS_JEU = {"caractere": "normal"}
-_CHOIX = {"stop": RACCOURCIS, "reprise": RACCOURCIS, "oups": RACCOURCIS, "duree": DUREES, "caractere": tuple(CARACTERES)}
+_CHOIX = {"stop": RACCOURCIS, "reprise": RACCOURCIS, "oups": RACCOURCIS, "duree": DUREES, "ia_rythme": IA_RYTHMES, "ia_maxi": IA_MAXIS, "caractere": tuple(CARACTERES)}
 
 
 def _lire(f, defauts):

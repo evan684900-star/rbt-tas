@@ -232,6 +232,29 @@ Pour une barre de vie, 100 % est la plus grande vie que le robot a vue : la prem
 consignes quand il joue tout seul, pas pendant la garde ni les missions. Ce ne sont que des tournures reconnues, sans IA ni
 Internet : « explore le niveau » ou « évite les pièges » se montrent en jouant, et tes explications (« parce que… ») sont ignorées.
 
+### Lui donner un but, avec l'aide d'une IA
+
+Le robot copie tes gestes, il ne comprend pas le jeu. Pour qu'il sache où aller, une IA en ligne (Gemini, de Google) peut regarder la
+partie à côté de lui :
+
+1. Crée une clé gratuite sur [aistudio.google.com](https://aistudio.google.com) (il faut avoir 18 ans). **Réglages**, **Une IA pour
+   l'aider** : colle ta clé, puis **Essayer et garder**. Ne la donne à personne et ne la mets jamais sur GitHub.
+2. Page **Jouer**, bouton **Son but** : écris ce qu'il doit réussir. Un but précis, qu'on peut vérifier à l'écran, marche mieux qu'un
+   but vague. Tu peux écrire les étapes, ou laisser l'IA le faire.
+3. Lance-le. Sous l'image, tu vois l'étape en cours et combien de questions il a posées.
+
+L'IA regarde le jeu toutes les 12 secondes environ, dès qu'il est coincé, et plus souvent quand il s'approche d'un objet précis. Elle lit l'écran et les dialogues, garde des notes d'une
+partie à l'autre, et choisit quelques gestes dans une liste fermée : les touches que tu lui as montrées, rien d'autre. L'IA réfléchit, le
+robot joue : elle montre où aller, il y court tout seul, esquive et se bat sans attendre sa réponse, qui met 1 à 5 secondes à arriver.
+
+Ce qu'il faut savoir :
+
+- des images de la fenêtre du jeu partent chez Google, rien d'autre de ton écran. En gratuit, Google peut s'en servir pour améliorer ses
+  produits ; ses conditions l'excluent en Europe, en Suisse et au Royaume-Uni ;
+- ta clé reste sur ton PC (chiffrée avec ton compte Windows), hors des sauvegardes et des rapports ;
+- quand un modèle est débordé ou traîne, un autre répond à sa place ; cette question compte alors pour les deux. Sans internet ou sans quota, le robot joue comme avant ;
+- l'IA se trompe parfois : elle peut confondre un ennemi et un marchand, ou croire une étape finie.
+
 ### Les stockages de Territory Control 2
 
 Ouvre un stockage dans le jeu, puis clique sur **Lire un stockage (TC2)**. Le robot reconnaît les objets grâce aux
