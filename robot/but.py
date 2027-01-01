@@ -86,6 +86,25 @@ def changer(jeu, texte, etapes=()):
     return avant
 
 
+def voulue(jeu):
+    """Le joueur a-t-il commencé à s'en servir ? Sinon, inutile de lui en parler à chaque partie."""
+    return bool(ia.cle() or charger(jeu).but)
+
+
+def eteinte(jeu):
+    """Pourquoi l'IA ne l'aidera pas dans ce jeu, ou « » si tout est prêt. Elle ne doit jamais rester éteinte en silence."""
+    b = charger(jeu)
+    if not ia.cle():
+        return "il me manque ta clé, dans Réglages."
+    if not b.but:
+        return f"aucun but pour « {jeu} ». Écris-le avec « Son but »."
+    if not b.actif:
+        return "ton but est en pause. Coche « Suivre ce but » dans « Son but »."
+    if b.atteint:
+        return "elle croit ton but déjà atteint. Si c'est faux : « Son but », puis « Reprendre du début »."
+    return ""
+
+
 # ---------------------------------------------------------------- ce que l'IA a le droit de faire
 
 def _appuis(jeu):

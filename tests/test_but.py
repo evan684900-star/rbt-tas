@@ -834,6 +834,16 @@ def test_donner_un_but(fenetre):
     assert but.charger("Jeu").faites == 0 and but.charger("Jeu").memo == ""
 
 
+def test_on_voit_pourquoi_elle_est_eteinte(fenetre):
+    p, e = fenetre.jouer, fenetre.moteur.etat
+    e.mode, e.ia = "jeu", "IA éteinte : ton but est en pause."
+    p.tic()
+    assert p.suivi.isVisible() and "en pause" in p.suivi.text()
+    e.ia = ""
+    p.tic()
+    assert not p.suivi.isVisible()
+
+
 def test_on_voit_ou_il_en_est(fenetre):
     p, e = fenetre.jouer, fenetre.moteur.etat
     e.mode, e.but, e.ia = "jeu", but.But("gagner", ["a", "b"], 1), "3 sur 60"
@@ -894,3 +904,30 @@ def test_le_moteur_previent_l_ia_quand_il_coince(monkeypatch):
     assert "coincé" in f.recues[0][0] and m.etat.ia == "1 sur 120"
     r.occupe = lambda t: True       # il se soigne : ce n'est pas le moment de bouger
     assert m._suivre(p, {"E"}, IMAGE, 101.2, r, r.bilan, False)[0] == {"E"}
+
+
+def test_l_ia_ne_reste_jamais_eteinte_en_silence(monkeypatch):
+    from robot.moteur import Moteur
+    montrer(DROITE=9)
+    m = Moteur()
+
+    def dit():
+        p = m._pilote("Jeu")
+        assert (p is None) == bool(but.eteinte("Jeu")) and (p is not None or not but.voulue("Jeu") or m.etat.ia.startswith("IA éteinte : "))
+        assert any(("éteinte" in phrase) == (p is None) for _, phrase in diagnostic.verifier(jeu="Jeu") if "L'IA est" in phrase)
+        return m.etat.ia
+    assert dit() == ""              # il n'utilise pas l'IA : on ne l'embête pas
+    but.changer("Jeu", "gagner")
+    assert "clé" in dit()
+    but.changer("Jeu", "")
+    ia.changer_cle(CLE)
+    assert "aucun but pour « Jeu »" in dit()
+    b = but.changer("Jeu", "gagner")
+    assert dit() == ""
+    b.actif = False
+    but.sauver("Jeu", b)
+    assert "pause" in dit()
+    b.actif, b.atteint = True, True
+    but.sauver("Jeu", b)
+    assert "Reprendre du début" in dit()
+    assert CLE not in diagnostic.rapport(diagnostic.verifier(jeu="Jeu"))

@@ -112,6 +112,15 @@ def _lecture():
     return (BON, "Je sais lire les nombres à l'écran.") if v == 128 else (MAUVAIS, f"Je lis mal les nombres : {v} au lieu de 128.")
 
 
+def _ia(jeu):
+    from . import but, ia
+    pourquoi, n = but.eteinte(jeu), sum(ia.utilisees().values())
+    if pourquoi:
+        return MOYEN, f"L'IA est éteinte : {pourquoi}"
+    b = but.charger(jeu)
+    return BON, f"L'IA est prête : étape {min(b.faites + 1, max(1, len(b.etapes)))} sur {max(1, len(b.etapes))}, {n} questions posées aujourd'hui."
+
+
 def verifier(systeme=None, capteur=None, fenetre=None, jeu=""):
     """[(état, phrase)]. systeme et capteur : de quoi les créer, dans le fil qui s'en sert. Une vérification qui plante est un problème à montrer, pas une raison de s'arrêter."""
     tests = [("le disque", _place), ("mon dossier", _ecriture), ("la lecture", _lecture), ("ma vitesse", _vitesse), ("la manette", _manette)]
@@ -125,6 +134,11 @@ def verifier(systeme=None, capteur=None, fenetre=None, jeu=""):
             noter_erreur(f"vérification : {nom}")
             r.append((MAUVAIS, f"Je n'ai pas pu vérifier {nom} : {x}"))
     if jeu:
+        try:
+            r.append(_ia(jeu))
+        except Exception as x:
+            noter_erreur("vérification : l'IA")
+            r.append((MAUVAIS, f"Je n'ai pas pu vérifier l'IA : {x}"))
         s = sessions.lister(jeu)
         montre = sum(x["images_humaines"] / x["ips"] for x in s) / 60
         if montre < 5:

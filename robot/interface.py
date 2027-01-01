@@ -1230,7 +1230,8 @@ class Ecran(QLabel):
                                                Qt.TransformationMode.SmoothTransformation))
 
 
-NOUVEAUTES = ("Une IA en ligne peut réfléchir à sa place : elle lit l'écran, découpe ton but en étapes et le débloque.\n"
+NOUVEAUTES = ("Pendant qu'il joue, la ligne sous l'image dit maintenant si l'IA l'aide, ou pourquoi elle est éteinte.\n"
+              "Une IA en ligne peut réfléchir à sa place : elle lit l'écran, découpe ton but en étapes et le débloque.\n"
               "Pour l'activer : Réglages, « Une IA pour l'aider », colle ta clé Gemini. Puis ici, « Son but ».\n"
               "Sans clé, rien ne change et rien ne part sur Internet.")
 CARACTERES = {"pose": "Posé", "normal": "Normal", "fonceur": "Fonceur"}
@@ -1678,7 +1679,10 @@ class PageJouer(QWidget):
         self.etat.setText(message)
         changer(self.etat, "erreur", e.erreur or bool(e.alerte))
         b = e.but if e.mode == "jeu" and not e.message else None
-        self.suivi.setVisible(b is not None)
+        muette = e.ia if e.mode == "jeu" and not e.message and b is None else ""
+        self.suivi.setVisible(b is not None or bool(muette))
+        if muette:
+            self.suivi.setText(muette)
         if b is not None:
             etape = f"Étape {min(b.faites + 1, len(b.etapes))} sur {len(b.etapes)} : {b.etape}" if b.etapes else f"But : {b.but}"
             self.suivi.setText("But atteint, d'après l'IA !" if b.atteint else f"{etape}   ·   IA : {e.ia}")

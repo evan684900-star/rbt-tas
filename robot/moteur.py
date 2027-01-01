@@ -323,8 +323,9 @@ class Moteur:
     def _pilote(self, jeu):
         """Celui qui suit le but du joueur avec l'IA, ou None s'il n'y a ni but ni clé."""
         b, r = but.charger(jeu), reglages.charger()
-        self.etat.but, self.etat.ia = None, ""
-        if not (b.actif and b.but and not b.atteint and ia.cle()):
+        self.etat.but, pourquoi = None, but.eteinte(jeu)
+        self.etat.ia = f"IA éteinte : {pourquoi}" if pourquoi and but.voulue(jeu) else ""
+        if pourquoi:
             return None
         self.etat.but = b
         return but.Pilote(jeu, b, r["ia_rythme"], r["ia_maxi"])
@@ -357,6 +358,8 @@ class Moteur:
 
     def _jouer_expert(self, fenetre, jeu):
         expert = experts.charger(jeu)
+        if but.voulue(jeu):
+            self.etat.ia = "IA éteinte : le bot expert joue sans elle. Pour suivre ton but, choisis « Robot qui apprend »."
         self._obeir(fenetre, jeu, lambda image, petite, reprise, lues: (expert(np.asarray(image)), None, None), True)
 
     def _obeir(self, fenetre, jeu, decider, expert=False):
