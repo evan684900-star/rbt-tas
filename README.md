@@ -80,6 +80,9 @@ Son **caractère** se choisit à l'étape 3 :
 | **Normal** | il ose davantage. Dans un jeu de combat d'essai : 63 duels gagnés contre 26, pour un peu moins de coups reçus |
 | **Fonceur** | il ose encore plus (81 duels gagnés), même les clics de la souris. Déconseillé s'il y a des bêtes ou des alliés à épargner |
 
+Sauf en **Posé**, il garde aussi **ton rythme** : s'il tape ou saute moins souvent que toi, il se rattrape aux moments qui s'y
+prêtent le mieux. Cela ne vaut que pour les gestes que tu fais au moins dix fois par minute, jamais pour les clics.
+
 ### Voir s'il progresse
 
 Dans **Analyses** :

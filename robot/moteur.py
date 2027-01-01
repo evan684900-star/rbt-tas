@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 from . import carte, consignes, diagnostic, ecrit, experts, garde, infos, manette, questions, raisons, reglages, sessions, sons, souvenirs
-from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, en_pause, entrainer
+from .cerveau import IPS, PILE, Cerveau, DonneesInsuffisantes, cadences, en_pause, entrainer
 from .secours import Secours
 from .systeme import creer_systeme
 from .touches import CLICS, NOMS
@@ -248,6 +248,7 @@ class Moteur:
         self.etat.message = ""
         cerveau.leger()
         cerveau.audace = reglages.CARACTERES[reglages.du_jeu(jeu)["caractere"]]
+        cerveau.cadences = cadences(jeu)
         reflexion, pile, dit = raisons.Reflexion.du_jeu(jeu), deque(maxlen=PILE), 0.0
         memoire, carnet, vus = souvenirs.Souvenirs.du_jeu(jeu), questions.Carnet(), dict(reflexion.bilan)
         if memoire:

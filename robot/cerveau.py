@@ -1,6 +1,7 @@
 """Le réseau de neurones : apprend par imitation quelles touches presser selon l'écran."""
 import math
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,6 +64,8 @@ class Reseau(nn.Sequential):
 
 reseau = Reseau
 SUR = 0.75          # perdu, le robot ne presse une touche d'action que s'il en est sûr à ce point
+FREQUENT = 10       # appuis par minute : à partir de là, c'est un geste de base, comme taper ou sauter
+MESURE = 20         # secondes sur lesquelles le robot compare son rythme à celui du joueur
 SORTIE = ("10.weight", "10.bias")       # la dernière couche : une sortie par touche
 NB_TRAITS = 5
 FIGER = 0.4         # part des exemples d'entraînement montrés sans historique
@@ -223,6 +226,21 @@ def essais_remplaces(images, touches, humain):
     return ecarte
 
 
+def cadences(jeu):
+    """{geste de base: (appuis par minute, durée d'un appui en images)}, d'après les parties du joueur."""
+    liste = [s for s in sessions.lister(jeu) if s["auteur"] == "humain" and s["valeur"] != "ignoree" and any(t["appuis"] for t in s["touches"])]
+    minutes = sum(s["duree"] for s in liste) / 60
+    if minutes < 1:
+        return {}
+    appuis, tenue = {}, {}
+    for s in liste:
+        for t in s["touches"]:
+            appuis[t["nom"]] = appuis.get(t["nom"], 0) + t["appuis"]
+            tenue[t["nom"]] = tenue.get(t["nom"], 0) + t["tenue"] / 100 * s["duree"]
+    return {n: (a / minutes, max(1, min(IPS, round(tenue[n] / a * IPS)))) for n, a in appuis.items()
+            if a / minutes >= FREQUENT and n not in MARCHE and n not in CLICS}
+
+
 def charger_exemples(jeu):
     toutes = [s for s in sessions.lister(jeu) if s["images_humaines"]]
     # Une démonstration sans aucune touche (jouée avec une manette que je ne voyais pas) apprendrait à ne rien faire.
@@ -305,6 +323,8 @@ class Cerveau:
         self.tetes = tetes          # sorties pour tous les retards, utiles seulement pour reprendre l'entraînement
         # Combien de temps tenir chaque touche au plus, d'après le joueur, en images. Garder le saut enfoncé, c'est ne plus jamais sauter.
         self.tenues = tenues or {}
+        self.cadences = {}          # {geste de base: (appuis par minute du joueur, durée d'un appui en images)}
+        self.suivi = {}
         self.audace = 1.0           # multiplie la certitude exigée avant une action : plus bas, il ose davantage
         self.oublier()
         self.precision = precision  # écart de visée habituel, en fraction de la fenêtre
@@ -319,6 +339,7 @@ class Cerveau:
         """À appeler quand la partie reprend ailleurs : l'ancienne cible ne compte plus."""
         self.chaleur, self.cible, self.clics = None, None, set()
         self.tenu, self.pause = {}, {}
+        self.suivi = {}
 
     @staticmethod
     def chemin(jeu) -> Path:
@@ -407,12 +428,47 @@ class Cerveau:
                 choix.add(n)
             else:
                 choix.discard(n)
+        choix |= self._en_rythme(choix, p)
         marge = dict(zip(self.noms, p - seuils))
         for a, b in OPPOSEES:
             if a in choix and b in choix:
                 choix.discard(a if marge[a] < marge[b] else b)
         choix = self._relacher(choix)
         return choix, float(np.abs(2 * p - 1).mean()), self._suivre(pile, choix & CLICS) if self.visee else None
+
+    def _en_rythme(self, choix, p):
+        """Les gestes de base que le robot oublie. Devant une scène nouvelle, il n'est sûr de rien et finit par fuir sans taper.
+
+        S'il agit moins souvent que le joueur, il se rattrape aux moments qui s'y prêtent le mieux parmi les derniers vus.
+        """
+        ajoutes, vise = set(), (0.75 / self.audace) ** 0.5 if self.audace < 1 else 0.0       # « Posé » n'agit que s'il est sûr
+        for n, (cadence, duree) in self.cadences.items():
+            if n not in self.noms or not vise:
+                continue
+            s = self.suivi.setdefault(n, {"p": deque(maxlen=MESURE * IPS), "appuis": deque(maxlen=MESURE * IPS), "tenu": False, "reste": 0, "repos": 0})
+            v = float(p[self.noms.index(n)])
+            voulu = n in choix
+            if s["reste"] > 0:
+                s["reste"] -= 1
+                voulu = True
+                if not s["reste"]:
+                    s["repos"] = 2      # bien relâcher, sinon deux coups n'en font qu'un
+            elif s["repos"] > 0:
+                s["repos"] -= 1
+            elif not voulu and len(s["p"]) >= 3 * IPS:
+                attendu = vise * cadence / 60 / IPS * len(s["appuis"])
+                manque = 1 - sum(s["appuis"]) / attendu
+                # Plus il est en retard, moins il fait le difficile sur le moment.
+                part = min(0.5, 4 * vise * cadence * duree / 60 / IPS * manque)
+                if manque > 0.1 and v >= np.quantile(s["p"], 1 - part):
+                    s["reste"], voulu = duree - 1, True
+                    s["repos"] = 2 if not s["reste"] else 0
+            s["p"].append(v)
+            s["appuis"].append(voulu and not s["tenu"])
+            s["tenu"] = voulu
+            if voulu:
+                ajoutes.add(n)
+        return ajoutes
 
     def _relacher(self, choix):
         """Relâche un instant les touches tenues plus longtemps que le joueur ne l'a jamais fait."""

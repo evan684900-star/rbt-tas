@@ -22,6 +22,8 @@ MINI = 6                # décisions vues avant d'oser une raison
 EFFET = 2 * IPS         # images pendant lesquelles on guette le résultat d'un appui
 MEMOIRE = 40.0          # secondes pendant lesquelles le robot se souvient de ce qu'il a déjà tenté
 FIXE = 1e6
+VERSION = 2         # des habitudes : les plus anciennes sont recalculées toutes seules
+COURANT = 0.85      # part du temps de jeu qui compte pour savoir combien de temps le joueur reste quelque part
 MARCHE = ("DROITE", "GAUCHE", "D", "Q", "A", "Z", "S", "W", "HAUT", "BAS")
 
 
@@ -340,23 +342,41 @@ def chercher(jeu, stop=lambda: False):
     return raisons, _habitudes(parties, touches)
 
 
+def _habituel(durees):
+    """La durée qu'il ne dépasse presque jamais : 85 % du temps se passe dans des séjours plus courts.
+
+    Surtout pas la plus longue : une seule pause d'une minute, en une heure de jeu, et le robot coincé attendrait pour toujours.
+    """
+    d = np.sort(np.asarray(durees, float))
+    return float(d[np.searchsorted(np.cumsum(d), COURANT * d.sum())]) if d.sum() > 0 else 0.0
+
+
 def _habitudes(parties, touches):
-    """Ce que le joueur ne dépasse jamais : appuis répétés devant le même écran, temps sans que rien ne bouge."""
-    repetitions, fige, marche, lieu, sur_place, elan = {}, 0.0, {}, 0.0, 0.0, {}
+    """Ce que le joueur ne dépasse presque jamais : appuis répétés devant le même écran, temps sans que rien ne bouge."""
+    repetitions, marche, elan = {}, {}, {}
+    figes, sejours, arrets = [], [], []
     plus_longue = 0
     for p in parties:
         plus_longue = max(plus_longue, p["n"] / IPS)
         sig = p["images"].reshape(p["n"], 21, 4, 21, 4).mean(axis=(2, 4), dtype=np.float32)
-        ref, depuis, ici, lieux = 0, 0, 0, Lieux()
+        ref, ici, arrivee, lieux = 0, 0, 0, Lieux()
         for i in range(p["n"]):
             if not p["humain"][i] or p["segments"][i] != p["segments"][ici]:
-                ici, lieux = i, Lieux()
+                sejours.append((i - ici) / IPS)
+                arrets.append((i - arrivee) / IPS)
+                ici, arrivee, lieux = i, i, Lieux()
             elif lieux.nouveau(sig[i], i / IPS):
+                sejours.append((i - ici) / IPS)
                 ici = i
-            lieu, sur_place = max(lieu, (i - ici) / IPS), max(sur_place, i / IPS - lieux.arrivee if lieux.ici is not None else 0.0)
+            if lieux.ici is not None and round(lieux.arrivee * IPS) > arrivee:
+                arrets.append(lieux.arrivee - arrivee / IPS)
+                arrivee = round(lieux.arrivee * IPS)
             if not p["humain"][i] or p["segments"][i] != p["segments"][ref] or not pareil(sig[i], sig[ref]):
-                ref, depuis = i, i
-            fige = max(fige, (i - depuis) / IPS)
+                figes.append((i - ref) / IPS)
+                ref = i
+        sejours.append((p["n"] - ici) / IPS)
+        arrets.append((p["n"] - arrivee) / IPS)
+        figes.append((p["n"] - ref) / IPS)
         en_marche = np.any([p["touches"][t] for t in touches if t in MARCHE] or [np.zeros(p["n"], bool)], axis=0) & p["humain"]
         for t in touches:
             d = _debuts(p["touches"][t] & p["humain"])
@@ -373,10 +393,12 @@ def _habitudes(parties, touches):
                     k = int(((e.max(axis=(1, 2)) < 25) & (e.mean(axis=(1, 2)) < 3)).sum())
                     repetitions[t] = max(repetitions.get(t, 0), k)
     # Dans un jeu à décor fixe, rester là est normal, même si la démonstration était courte.
+    lieu, sur_place, fige = _habituel(sejours), _habituel(arrets), _habituel(figes)
     if lieu > 0.5 * plus_longue:
         lieu = sur_place = FIXE
-    return {"repetitions": repetitions, "fige": round(fige, 1), "lieu": round(lieu, 1), "sur_place": round(sur_place, 1),
-            "elan": max(elan, key=elan.get) if elan and max(elan.values()) >= MINI else None,
+    elans = [t for t in sorted(elan, key=elan.get, reverse=True) if elan[t] >= MINI]
+    return {"v": VERSION, "repetitions": repetitions, "fige": round(fige, 1), "lieu": round(lieu, 1), "sur_place": round(sur_place, 1),
+            "elan": elans[0] if elans else None, "elans": elans[:2],
             "marche": [t for t in sorted(marche, key=marche.get, reverse=True) if marche[t] > IPS]}
 
 
@@ -387,7 +409,9 @@ def _fichier(jeu):
 
 
 def existe(jeu):
-    return _fichier(jeu).exists()
+    """Faux aussi quand les habitudes ont été calculées par une vieille version."""
+    habitudes = charger(jeu)[1]
+    return _fichier(jeu).exists() and (not habitudes or habitudes.get("v") == VERSION)
 
 
 def charger(jeu):
@@ -427,7 +451,8 @@ class Reflexion:
         self.patience = max(8.0, 1.5 * habitudes.get("fige", 0.0))
         self.ennui = patience(habitudes.get("lieu", 1e9), 20.0)             # sans rien voir de nouveau
         self.campement = patience(habitudes.get("sur_place", 1e9), 12.0)    # sans changer d'endroit
-        self.elan = habitudes.get("elan")       # la touche que le joueur ajoute le plus en marchant, souvent le saut
+        # Les touches que le joueur ajoute le plus en marchant. Deux, car la première peut être l'attaque et la seconde le saut.
+        self.elans = habitudes.get("elans") or [t for t in (habitudes.get("elan"),) if t]
         self.lieux, self.ici_depuis = Lieux(), 0.0
         self.actif = bool(habitudes)
         self.pense = ""         # ce que le robot dirait s'il parlait
@@ -616,7 +641,8 @@ class Reflexion:
             self.pense = f"Je suis coincé, j'essaie {etiquette(self.cles[0][1])}."
         if t < self.sortie[0] and self.sortie[1]:
             touches = touches - set(MARCHE) | {self.sortie[1]}
-            if self.elan and t % 0.8 < 0.4 and not any(r.touche == self.elan and r.stricte for r in self.raisons):
-                touches.add(self.elan)
+            elans = [n for n in self.elans if not any(r.touche == n and r.stricte for r in self.raisons)]
+            if elans and t % 0.8 < 0.4:
+                touches.add(elans[int(t / 0.8) % len(elans)])
             self.pense = self.pense or "Je tourne en rond ici, je vais voir ailleurs."
         return touches

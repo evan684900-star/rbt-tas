@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from robot import infos, raisons, sessions
-from robot.raisons import Raison, Reflexion
+from robot.raisons import IPS, Raison, Reflexion
 from survie import Joueur, Survie
 
 FOND = np.random.default_rng(5).integers(0, 255, (400, 84, 84), np.uint8)
@@ -246,3 +246,33 @@ def test_reflechir_aide_un_joueur_maladroit():
             total[avec] += [b["tues"], b["morts"], b["potions_perdues"] + b["recharges_inutiles"]]
     sans, avec = total[False], total[True]
     assert avec[1] < sans[1] and avec[0] - 5 * avec[1] > sans[0] - 5 * sans[1] and avec[2] < 0.3 * sans[2]
+
+
+def test_une_longue_pause_ne_le_bloque_pas_pour_toujours():
+    """Une heure de jeu avec une seule pause d'une minute : coincé, il doit quand même se dégager."""
+    from robot import raisons as r
+    h = np.random.default_rng(0)
+    n = 20 * 60 * IPS
+    decors = np.repeat(h.integers(0, 255, (n // (4 * IPS), 84, 84), np.uint8), 4 * IPS, axis=0)     # un nouvel endroit toutes les 4 s
+    decors[6000:6000 + 90 * IPS] = decors[6000]
+    touches = {"DROITE": np.ones(n, bool), "ESPACE": np.arange(n) % 30 < 5, "J": np.arange(n) % 20 < 3}
+    p = {"n": n, "images": decors, "humain": np.ones(n, bool), "segments": np.zeros(n, int), "touches": touches}
+    habitudes = r._habitudes([p], sorted(touches))
+    assert habitudes["lieu"] < 10 and habitudes["sur_place"] < 10 and habitudes["fige"] < 10
+    assert habitudes["elans"] == ["J", "ESPACE"]
+    f = Reflexion([], habitudes)
+    presse, mur = set(), h.integers(0, 255, (84, 84), np.uint8)
+    for i in range(25 * IPS):
+        presse |= f.appliquer({"DROITE"}, mur, {}, i / IPS)
+    assert presse == {"DROITE", "J", "ESPACE"} and f.bilan["figes"] >= 1
+    p["images"] = np.repeat(mur[None], n, axis=0)       # un jeu à décor fixe : rester là est normal
+    assert r._habitudes([p], sorted(touches))["lieu"] >= 1000
+
+
+def test_de_vieilles_habitudes_sont_recalculees(tmp_path, monkeypatch):
+    from robot import raisons as r
+    monkeypatch.setattr(sessions, "RACINE", tmp_path)
+    r.sauver("Jeu", [], {"repetitions": {}, "fige": 1.0, "lieu": 67.0})
+    assert not r.existe("Jeu")
+    r.sauver("Jeu", [], {"v": r.VERSION})
+    assert r.existe("Jeu")

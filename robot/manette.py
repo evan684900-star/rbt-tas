@@ -24,6 +24,7 @@ COMMANDES = {
     "L3": ("Clic du stick gauche", "MAJ"), "R3": ("Clic du stick droit", None), "SELECT": ("Select", "TAB"), "START": ("Start", None),
 }
 STICK = 0.4      # part de la course à partir de laquelle le stick compte
+STICK_Y = 0.55   # vers le haut ou le bas il en faut plus : en courant, le pouce dévie toujours un peu
 A_FOND = 0.88    # beaucoup de jeux font courir quand le stick est poussé à fond
 GACHETTE = 0.3
 CHERCHER = 2.0   # secondes entre deux recherches : interroger une prise vide est lent
@@ -32,9 +33,9 @@ CHERCHER = 2.0   # secondes entre deux recherches : interroger une prise vide es
 def commandes(boutons, gauche, droite, x, y):
     """Les commandes tenues, d'après l'état brut de la manette (gâchettes de 0 à 255, stick de -32768 à 32767)."""
     tenues = {n for n, b in BOUTONS.items() if boutons & b}
-    seuil = STICK * 32767
+    seuil, seuil_y = STICK * 32767, STICK_Y * 32767
     for nom, oui in (("LT", gauche > GACHETTE * 255), ("RT", droite > GACHETTE * 255), ("STICK_GAUCHE", x < -seuil),
-                     ("STICK_DROITE", x > seuil), ("STICK_BAS", y < -seuil), ("STICK_HAUT", y > seuil), ("STICK_FOND", abs(x) > A_FOND * 32767)):
+                     ("STICK_DROITE", x > seuil), ("STICK_BAS", y < -seuil_y), ("STICK_HAUT", y > seuil_y), ("STICK_FOND", abs(x) > A_FOND * 32767)):
         if oui:
             tenues.add(nom)
     return tenues

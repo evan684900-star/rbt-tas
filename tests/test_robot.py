@@ -354,3 +354,32 @@ def test_cliquer_au_rythme_du_joueur():
     assert list(c.rythmes) == ["CLIC_G"]
     part = np.mean(["CLIC_G" in c.decider(im[k: k + 4])[0] for k in range(600)])
     assert 0.03 < part < 0.25
+
+
+def test_il_garde_le_rythme_du_joueur():
+    """Devant une scène nouvelle le réseau n'est sûr de rien : il tape quand même, aux moments les plus propices."""
+    def partie(audace, cadence):
+        h = np.random.default_rng(0)
+        c = cerveau.Cerveau(["J"], cerveau.reseau(1), np.array([0.5], np.float32))
+        c.audace, c.cadences = audace, {"J": (cadence, 2)} if cadence else {}
+        x, avant, coups, bons = 0.0, False, 0, 0
+        for _ in range(120 * cerveau.IPS):
+            x = 0.95 * x + h.normal() * 0.3
+            c.probabilites = lambda *_, v=0.2 / (1 + np.exp(-x)): np.array([[v]], np.float32)
+            tape = "J" in c.decider(np.zeros((4, 84, 84), np.uint8))[0]
+            coups += tape and not avant
+            bons += tape and not avant and x > 0
+            avant = tape
+        return coups / 2, bons / max(coups, 1)
+    assert partie(0.75, 0)[0] == 0 and partie(1.0, 30)[0] == 0       # « Posé » n'agit que s'il est sûr
+    rythme, propices = partie(0.75, 30)
+    assert 12 <= rythme <= 33 and propices > 0.8
+    assert partie(0.55, 30)[0] >= rythme
+
+
+def test_cadences_de_vieilles_parties(monkeypatch):
+    t = [{"nom": "J", "appuis": 100, "tenue": 10.0, "duree": None}, {"nom": "DROITE", "appuis": 100, "tenue": 50.0, "duree": None},
+         {"nom": "E", "appuis": 3, "tenue": 1.0, "duree": None}]
+    s = {"auteur": "humain", "valeur": "normale", "duree": 120.0, "touches": t}
+    monkeypatch.setattr(cerveau.sessions, "lister", lambda jeu: [s, {**s, "valeur": "ignoree", "duree": 1e5}])
+    assert cerveau.cadences("Jeu") == {"J": (50.0, 2)}      # ni la marche, ni les gestes rares

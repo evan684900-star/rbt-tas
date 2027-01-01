@@ -1168,10 +1168,9 @@ class Ecran(QLabel):
                                                Qt.TransformationMode.SmoothTransformation))
 
 
-NOUVEAUTES = ("Il ose davantage : bien meilleur en combat. Son caractère se change à l'étape 3.\n"
-              "Une page Réglages : tes touches, des sons, la place sur le disque, des sauvegardes et un bouton « Tout vérifier ».\n"
-              "Entoure la vie de l'adversaire avec le rôle prévu : je fais le bilan de tes combats dans Analyses.\n"
-              "Une partie coupée par un plantage n'est plus perdue.")
+NOUVEAUTES = ("Il ne reste plus collé à un mur : une longue pause dans tes parties l'empêchait de se dégager.\n"
+              "Il ne fuit plus sans taper : il attaque et saute presque aussi souvent que toi.\n"
+              "Manette : un pouce qui dévie un peu vers le haut ou le bas ne compte plus.")
 CARACTERES = {"pose": "Posé", "normal": "Normal", "fonceur": "Fonceur"}
 
 
