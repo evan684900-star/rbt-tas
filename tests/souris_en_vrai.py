@@ -128,8 +128,12 @@ try:
             p = ratons(vue, couleur)
             if p and 100 < p[0] < 540:
                 z = (p[0] - g, p[1] - t, p[0] + d, p[1] + b)
-                # Une poule posée sur le raton : le garde ne tirerait plus jamais. Le joueur attend qu'ils se séparent.
-                if (np.abs(np.asarray(vue.convert("RGB").crop(z), int) - autre).max(2) <= 3).any():
+                # Une poule sur le raton, ou deux ratons l'un sur l'autre : le garde chercherait un monstre qui n'existe pas.
+                # Le joueur attend qu'ils se séparent : rien de l'autre couleur, et rien de la même juste autour.
+                large = np.asarray(vue.convert("RGB").crop((z[0] - 30, z[1] - 20, z[2] + 30, z[3] + 20)), int)
+                meme = np.abs(large - couleur).max(2) <= 3
+                meme[20:-20, 30:-30] = False
+                if (np.abs(large - autre).max(2) <= 3).any() or meme.any():
                     time.sleep(0.05)
                     continue
                 try:

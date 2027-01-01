@@ -330,6 +330,17 @@ class Moteur:
         return but.Pilote(jeu, b, r["ia_rythme"], r["ia_maxi"])
 
     def _suivre(self, pilote, touches, image, t, reflexion, vus, perdu):
+        """Les conseils de l'IA. Si quelque chose cloche de ce côté, la partie continue sans elle."""
+        if pilote.casse:
+            return touches, None
+        try:
+            return self._conseiller(pilote, touches, image, t, reflexion, vus, perdu)
+        except Exception as x:
+            pilote.casse, pilote.file = True, []
+            pilote.souci = self.etat.ia = f"L'IA m'a embrouillé ({type(x).__name__}), je continue sans elle."
+            return touches, None
+
+    def _conseiller(self, pilote, touches, image, t, reflexion, vus, perdu):
         b = reflexion.bilan
         if b["figes"] > vus["figes"]:
             pilote.coince("il est coincé, l'écran ne change plus")

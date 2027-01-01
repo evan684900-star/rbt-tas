@@ -228,6 +228,7 @@ class Pilote:
         self.historique = deque(maxlen=6)
         self.preuves, self.ratages, self.plans = 0, 0, 0
         self._preuve_t = 0.0        # première fois où elle a vu le but atteint
+        self.casse = False          # une erreur imprévue : le moteur ne l'écoute plus
         self.arrete = False         # clé refusée, quota fini, maximum atteint : il continue sans IA
         self.bilan = {"avance": 0, "etapes": 0}
         self._fil, self._reponse = None, None
@@ -476,7 +477,9 @@ class Pilote:
             self.file.pop(0)
             self._debut = t
             if geste.court or geste.tenir:
-                self._agi, self.cible = t, None
+                self._agi = t
+                if self.vers is None:       # sinon le chemin vers la cible est encore à faire
+                    self.cible = None
                 self.pas_avant = max(self.pas_avant, t + 0.4)       # le temps que le jeu réagisse
                 self.vite = self.vite or bool(self.rythme and not self.file and self.de_pres < DE_PRES)     # qu'est-ce que ça a donné ?
             return self._appliquer(touches, t, coup)

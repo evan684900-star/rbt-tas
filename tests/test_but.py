@@ -54,6 +54,7 @@ class FausseIA:
 
 
 IMAGE = Image.new("RGB", (1920, 1080), (40, 60, 80))
+IMAGE_PETITE = Image.new("RGB", (64, 48))
 
 
 def tour(p, t, touches=(), **k):
@@ -609,6 +610,59 @@ def test_une_cinematique_ne_suffit_pas(monkeypatch):
     assert not p.fini
 
 
+def test_une_action_puis_un_trajet(monkeypatch):
+    """Vu en vrai : « interagis, puis va à droite » avec une cible arrêtait la partie."""
+    montrer(DROITE=9, GAUCHE=9, E=5)
+    FausseIA(monkeypatch, reponse(("touche_E", 0.1), ("aller_droite", 2), ("touche_E", 0.1), perso={"x": 300, "y": 500},
+                                  cible={"nom": "porte", "x": 340, "y": 500}))
+    p = pilote(b=but.But("but", ["étape"], vitesse=0.2))
+    tour(p, 100)
+    vus = []
+    for k in range(45):
+        p._vu = 100 + k / 15        # sans nouvelle question
+        touches = p.appliquer(set(), 100 + k / 15)[0]
+        p.pas += ("DROITE" in touches) / 15
+        vus += [x for x in touches if not vus or vus[-1] != x]
+    assert vus == ["E", "DROITE", "E"]
+
+
+@pytest.mark.parametrize("graine", range(40))
+def test_aucune_reponse_ne_plante_la_partie(monkeypatch, graine):
+    """Des réponses au hasard, tordues ou non, et tout ce qui peut arriver pendant ce temps."""
+    montrer(DROITE=9, GAUCHE=9, ESPACE=9, E=5, J=9, CLIC_G=5)
+    h = random.Random(graine)
+    p = pilote(rythme=h.choice(["eco", "normal", "souvent"]), b=but.But("but", ["a", "b", "c"], vitesse=h.choice([0.0, 0.2])))
+    noms = [*p.gestes, "inconnu", None] + ["aller_droite", "aller_gauche", "touche_E", "touche_E"] * 4
+
+    def point():
+        bon = {"x": h.uniform(0, 1000), "y": 500, "nom": "porte"}
+        return h.choice([bon, bon, bon, None, {}, "là", {"x": h.uniform(-50, 1050), "y": h.uniform(0, 1000), "nom": h.choice(["porte", "clé", None, 3])}])
+
+    def voit(*a, **k):
+        if h.random() < 0.15:
+            raise ia.Panne(h.choice(["reseau", "minute", "autre"]), "panne", h.uniform(0, 8))
+        return reponse(*[(h.choice(noms), h.choice([0, 0.1, 2, 9, -1, "x", None]), h.uniform(-9, 1009), h.uniform(0, 1000)) for _ in range(h.randrange(5))],
+                       cap=h.choice(["droite", "gauche", "aucun", "sur_place", None, 7]), perso=point(), cible=point(),
+                       resultat=h.choice(["ca_avance", "rien_change", "premier_regard", None]), etape_finie=h.random() < 0.1,
+                       but_atteint=h.random() < 0.05, notes=h.choice(["", None, 5, "note"]), conseil=h.choice(["va", None, 4]))
+    monkeypatch.setattr(ia, "demander", voit)
+    monkeypatch.setattr(ia, "insister", lambda *a, **k: voit())
+    monkeypatch.setattr(but, "demander_plan", lambda *a, **k: ["un", "deux"])
+    monkeypatch.setattr(but, "sauver", lambda *a: None)
+    t, coup = 100.0, -1e9
+    for _ in range(15 * 90):
+        t += h.choice([1 / 15, 1 / 15, 1 / 15, 0.3])
+        p.regarder(IMAGE_PETITE, t)
+        if p._fil and h.random() < 0.5:
+            p._fil.join(5)
+        assert not (p._reponse and p._reponse[0] == "panne" and "embrouillé" in str(p._reponse[1])), str(p._reponse[1])
+        coup = t if h.random() < 0.01 else coup
+        h.random() < 0.01 and p.coince("il est coincé")
+        h.random() < 0.005 and p.reprendre()
+        touches, point_clic = p.appliquer({x for x in ("GAUCHE", "J", "E") if h.random() < 0.3}, t, coup)
+        assert all(x in NOMS for x in touches) and not {"DROITE", "GAUCHE"} <= touches
+
+
 def test_un_combat_ne_vide_pas_le_quota(monkeypatch):
     montrer(DROITE=9, GAUCHE=9, J=9)
     f = FausseIA(monkeypatch, *[reponse(("jouer_seul", 3), perso={"x": 300, "y": 500}, cible={"nom": "coffre", "x": 700, "y": 500})] * 90)
@@ -805,6 +859,19 @@ def test_pas_de_pilote_sans_but_ni_cle():
     b.actif = False
     but.sauver("Jeu", b)
     assert m._pilote("Jeu") is None and m.etat.but is None
+
+
+def test_un_pilote_qui_plante_n_arrete_pas_la_partie(monkeypatch):
+    from types import SimpleNamespace
+    from robot.moteur import Moteur
+    montrer(DROITE=9)
+    m, p = Moteur(), pilote()
+    monkeypatch.setattr(p, "appliquer", lambda *a: 1 / 0)
+    calme = SimpleNamespace(bilan={"figes": 0, "boucles": 0}, occupe=lambda t: False, coup=-1e9)
+    p.arrete = True
+    for k in range(3):
+        assert m._suivre(p, {"J"}, IMAGE, 100 + k, calme, {"figes": 0, "boucles": 0}, False) == ({"J"}, None)
+    assert "sans elle" in m.etat.ia and "sans elle" in (p.questions and p.bilan_ecrit() or p.souci)
 
 
 def test_le_moteur_previent_l_ia_quand_il_coince(monkeypatch):
